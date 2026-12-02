@@ -36,6 +36,10 @@ spec:
               value: /tmp/worker-ready
             - name: AGBOSS_FAST_SWEEP
               value: "true"
+            - name: AGBOSS_BLOCK_WORKER_ON_STALL
+              value: "true"
+            - name: AGBOSS_BLOCK_SECONDS
+              value: "60"
             - name: OPENROUTER_API_KEY
               value: offline-test-openrouter-api-key
           readinessProbe:
@@ -78,6 +82,10 @@ spec:
               value: "true"
             - name: AGBOSS_FAST_SWEEP
               value: "true"
+            - name: AGBOSS_BLOCK_WORKER_ON_STALL
+              value: "true"
+            - name: AGBOSS_BLOCK_SECONDS
+              value: "60"
             - name: OPENROUTER_API_KEY
               value: offline-test-openrouter-api-key
           volumeMounts:
