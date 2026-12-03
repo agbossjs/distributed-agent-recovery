@@ -1,13 +1,12 @@
-import type { Secret } from "@agboss/core";
+import { resolve } from "node:path";
+import { defineEnv, env } from "@agboss/core";
 
-process.env.PII_PSEUDONYM_KEY ??= "distributed-agent-recovery-pseudonym-key-32b!";
-process.env.OPENROUTER_API_KEY ??=
-  process.env.OPEN_ROUTER_KEY ?? "offline-test-openrouter-api-key";
-
-export class AppEnvironment {
-  sqlitePath!: string;
-  artifactDir!: string;
-  nodeRole!: string;
-  piiPseudonymKey?: Secret;
-  openRouterApiKey!: Secret;
-}
+/**
+ * The application's own process variables: declared here, resolved when the application starts. The
+ * ledger's SQLite file, the model provider's key and base URL are not here: the `@DatabaseStorage`
+ * and the `@ModelProvider` each declare their own references.
+ */
+export const appEnv = defineEnv({
+  /** Where the staged and promoted artifact files go (shared by every instance of one machine). */
+  artifactDir: env("ARTIFACT_DIR", { default: resolve(process.cwd(), ".data/dev/artifacts") }),
+});

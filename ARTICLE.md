@@ -27,7 +27,7 @@ Then you deploy across multiple worker processes or containers, and two classic 
 2. **The Zombie Worker**: During Attempt 2, **Worker A** claims `payment-engine` under `leaseEpoch = 1`, completes Step 1 (`PrepareModuleCandidateAction`), commits its LangGraph checkpoint, and freezes mid-Step 2 (`StageModuleArtifactAction`) due to an OS stall, GC pause, or container freeze. Its 30-second execution lease expires. **Worker B** reclaims the orphaned execution under `leaseEpoch = 2`, resumes directly from Worker A's Step 1 checkpoint, and commits Step 2.  
    **Then Worker A wakes up.** Still holding `leaseEpoch = 1` in memory, the zombie worker attempts to write its stale artifact and overwrite the workflow checkpoint.
 
-To solve both failure modes cleanly—and prove every guarantee experimentally—I built [**`agbossjs/distributed-agent-recovery`**](https://github.com/agbossjs/distributed-agent-recovery), an open-source distributed recovery showcase powered by [**AGBoss**](https://github.com/agbossjs/agboss) (`@agboss/core@0.1.0` and `@agboss/cli@0.1.0`, documentation at [agboss.dev](https://agboss.dev)).
+To solve both failure modes cleanly—and prove every guarantee experimentally—I built [**`agbossjs/distributed-agent-recovery`**](https://github.com/agbossjs/distributed-agent-recovery), an open-source distributed recovery showcase powered by [**AGBoss**](https://github.com/agbossjs/agboss) (`@agboss/core@0.1.1` and `@agboss/cli@0.1.1`, documentation at [agboss.dev](https://agboss.dev)).
 
 The showcase pairs **deterministic distributed systems guarantees** (lease ownership, checkpoint continuation, monotonic fencing tokens, and LIFO Saga compensation) with **typed LLM recovery planning** (`ReleaseRecoveryPlannerAgent` running `openai/gpt-4o-mini`), verified across real OS worker processes (`SIGSTOP`/`SIGCONT`), a 4-container Docker Compose cluster (including hard `exit 137` container death), and a single-node Kubernetes (`kind`) deployment.
 
@@ -52,7 +52,7 @@ For fast offline reproducibility ($0 cost), `npm test` and `npm run demo` use a 
 ```bash
 npm run build
 AGBOSS_LOG_WORKERS=true OPENROUTER_API_KEY="sk-or-..." \
-  node dist/src/demo.js --cluster --live --real-clock
+  node dist/src/scripts/demo.js --cluster --live --real-clock
 ```
 
 Here is what actually happened on the machine (recorded verbatim in [`docs/evidence/live-real-clock-cluster-run.json`](https://github.com/agbossjs/distributed-agent-recovery/blob/main/docs/evidence/live-real-clock-cluster-run.json)):
@@ -102,7 +102,7 @@ OPENROUTER_API_KEY="sk-or-v1-..." npm run demo:live
 
 # Real 30s lease TTL + POSIX SIGSTOP/SIGCONT OS worker freeze:
 npm run build
-node dist/src/demo.js --cluster --real-clock
+node dist/src/scripts/demo.js --cluster --real-clock
 
 # 4-container Docker Compose cluster (auto-cleans containers & volume on exit):
 npm run demo:compose
@@ -204,10 +204,10 @@ Checking only that an application log contains `"ZOMBIE_WRITE_REJECTED"` is not 
 - **`checkpoints`**: Traverses every LangGraph checkpoint row (`6` checkpoints for the recovered child execution) and verifies that `parent_checkpoint_id` forms a **single strictly linear unbranched chain**—proving `LeasedCheckpointSaver` blocked the zombie worker from writing a competing checkpoint fork.
 - **`child_execution_queue`**: Confirms `0` unclaimed or orphaned child execution rows remain.
 
-*(Note: reading `@agboss/core@0.1.0`'s internal SQLite tables directly in `ClusterSnapshotRepository` is a verification-only diagnostic technique for proving runtime invariants, not a recommended application integration API.)*
+*(Note: reading `@agboss/core@0.1.1`'s internal SQLite tables directly in `ClusterSnapshotRepository` is a verification-only diagnostic technique for proving runtime invariants, not a recommended application integration API.)*
 
 All 8 invariants run automatically on every push in GitHub Actions across **three CI environments**:
-1. **Node 24 Real-Clock POSIX `SIGSTOP`/`SIGCONT` Multi-Process Gate** (`node dist/src/demo.js --cluster --real-clock`).
+1. **Node 24 Real-Clock POSIX `SIGSTOP`/`SIGCONT` Multi-Process Gate** (`node dist/src/scripts/demo.js --cluster --real-clock`).
 2. **4-Container Docker Compose & Hard Worker-Crash (`exit 137`) Gate** (verifying both zombie stall takeover and abrupt container death mid-step).
 3. **Single-Node Kubernetes (`kind`) Gate** (`Deployment/agboss-worker` with `replicas: 2` + `Job/agboss-release-coordinator`).
 

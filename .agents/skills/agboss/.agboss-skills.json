@@ -1,0 +1,19 @@
+{
+  "version": "0.1.1",
+  "files": {
+    "SKILL.md": "sha256-01023921f82d1ca8eb5d48240f4b9e8133fb3cb942c1545b977557db55ae4365",
+    "references/01-composition-and-architecture.md": "sha256-7576b79d5709863f1c3a1b4f13d81ed88b5cc0ebb08db4cb243af9f13e161ec1",
+    "references/02-flow-dsl-all-combinations.md": "sha256-b21c5fec3dabb8b3635afaf41c3408a015eb97fbf9eddb80b51d04b0631619e7",
+    "references/03-components-di-and-lifecycle.md": "sha256-39e0315371f0ec120967fab90417266af21c545c2d48a555f03e33e8673993f7",
+    "references/04-mcp-and-a2a.md": "sha256-a78f1fdb444954eb548bcdcd502eb7367cadea242144e6af8b4a720d20a89bc0",
+    "references/05-channels-and-human-in-the-loop.md": "sha256-718962917d81d5b19555842dbbdbe0821d4182f6aa7ae9fb17fdc81b4098c88c",
+    "references/06-finops-providers-and-queues.md": "sha256-bc1aa920b8839bb58ebfd847c4ab4d5861b7f3ba8adb71e16bff67bc4ad6b2cd",
+    "references/07-guardrails-pii-and-security.md": "sha256-f352e3f38a3a1e63563f5294128c6369822647a7e25f889f7fa8d705cd31cf11",
+    "references/08-observability-and-tracing.md": "sha256-09f89dce6826e720a94ebe45f15f1033c9534262733ba8e16bd49c620fbb499d",
+    "references/09-persistence-k8s-and-deploy.md": "sha256-d8bd73e32a03274064a33679d267e2804029515b6d4986ce73b37f0f744fee18",
+    "references/10-testing-vcr-and-evals.md": "sha256-773fe61fce5ef2417698da11c463fa8d99244d8a2dbacbd156ca48f0d36182c1",
+    "references/11-cli-studio-and-error-catalog.md": "sha256-acb3e18b453bd336753df54543f98b1844bff9a579852b93ee2959bef32c48ab",
+    "references/12-end-to-end-recipes.md": "sha256-a5ba341a5d7f48bb395bbe03a1f117c705c0f1edf0dc20bca950c53f9ad7dda4",
+    "references/13-migrating-from-langgraph.md": "sha256-58dee037ec16f6d0728c96bd5e23e3cf788b9c8480a3a3b8415df8dd973bc50d"
+  }
+}

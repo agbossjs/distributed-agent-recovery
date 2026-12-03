@@ -19,9 +19,10 @@ services:
       AGBOSS_FAST_SWEEP: ${AGBOSS_FAST_SWEEP:-true}
       AGBOSS_REAL_CLOCK: ${AGBOSS_REAL_CLOCK:-false}
       AGBOSS_CRASH_WORKER_ON_STALL: ${AGBOSS_CRASH_WORKER_ON_STALL:-false}
+      AGBOSS_BLOCK_WORKER_ON_STALL: ${AGBOSS_BLOCK_WORKER_ON_STALL:-true}
+      AGBOSS_BLOCK_SECONDS: ${AGBOSS_BLOCK_SECONDS:-60}
       AGBOSS_LIVE_DEMO: ${AGBOSS_LIVE_DEMO:-false}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-offline-test-openrouter-api-key}
-      PII_PSEUDONYM_KEY: distributed-agent-recovery-pseudonym-key-32b!
     volumes:
       - cluster_data:/data
     depends_on:
@@ -48,9 +49,10 @@ services:
       AGBOSS_FAST_SWEEP: ${AGBOSS_FAST_SWEEP:-true}
       AGBOSS_REAL_CLOCK: ${AGBOSS_REAL_CLOCK:-false}
       AGBOSS_CRASH_WORKER_ON_STALL: ${AGBOSS_CRASH_WORKER_ON_STALL:-false}
+      AGBOSS_BLOCK_WORKER_ON_STALL: ${AGBOSS_BLOCK_WORKER_ON_STALL:-true}
+      AGBOSS_BLOCK_SECONDS: ${AGBOSS_BLOCK_SECONDS:-60}
       AGBOSS_LIVE_DEMO: ${AGBOSS_LIVE_DEMO:-false}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-offline-test-openrouter-api-key}
-      PII_PSEUDONYM_KEY: distributed-agent-recovery-pseudonym-key-32b!
     volumes:
       - cluster_data:/data
     depends_on:
@@ -67,7 +69,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/compose/Dockerfile
-    command: ["node", "dist/src/demo.js"]
+    command: ["node", "dist/src/scripts/demo.js"]
     environment:
       SQLITE_PATH: /data/cluster-state.sqlite
       ARTIFACT_DIR: /data/artifacts
@@ -76,9 +78,10 @@ services:
       AGBOSS_FAST_SWEEP: ${AGBOSS_FAST_SWEEP:-true}
       AGBOSS_REAL_CLOCK: ${AGBOSS_REAL_CLOCK:-false}
       AGBOSS_CRASH_WORKER_ON_STALL: ${AGBOSS_CRASH_WORKER_ON_STALL:-false}
+      AGBOSS_BLOCK_WORKER_ON_STALL: ${AGBOSS_BLOCK_WORKER_ON_STALL:-true}
+      AGBOSS_BLOCK_SECONDS: ${AGBOSS_BLOCK_SECONDS:-60}
       AGBOSS_LIVE_DEMO: ${AGBOSS_LIVE_DEMO:-false}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-offline-test-openrouter-api-key}
-      PII_PSEUDONYM_KEY: distributed-agent-recovery-pseudonym-key-32b!
     volumes:
       - cluster_data:/data
     depends_on:
