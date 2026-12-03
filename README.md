@@ -4,7 +4,7 @@
 > *It lost its lease. Another worker took over. Then the zombie came back.*  
 > **The worker didn't survive. The workflow did.**
 
-An open-source distributed AI workflow recovery showcase built with [`@agboss/core@0.1.0`](https://github.com/agbossjs/agboss) and [`@agboss/cli@0.1.0`](https://agboss.dev) for the **DEV Community Hacktoberfest Open-Source AI Challenge: Ghost in the Machine**.
+An open-source distributed AI workflow recovery showcase built with [`@agboss/core@0.1.1`](https://github.com/agbossjs/agboss) and [`@agboss/cli@0.1.1`](https://agboss.dev) for the **DEV Community Hacktoberfest Open-Source AI Challenge: Ghost in the Machine**.
 
 - **Official Documentation Walkthrough**: [agboss.dev/examples/distributed-agent-recovery/](https://agboss.dev/examples/distributed-agent-recovery/)
 - **Contest Article Draft**: [`ARTICLE.md`](ARTICLE.md)
@@ -185,7 +185,7 @@ Every push and pull request runs three independent verification jobs:
 | 7 | `INV-7-ZOMBIE-WORKER-FENCED` | Verifies Layer 1 (`ZOMBIE_WRITE_REJECTED`) and Layer 2 (`RUNTIME_LEASE_FENCED` when zombie resumes, or hard process death) **plus independent verification of AGBoss's `execution_leases` (`lease_epoch >= 2`, `holder_instance_id !== stalledInstanceId`, `released = 1`) and `checkpoints` (strictly linear unbranched `parent_checkpoint_id` chain proving zero split-brain zombie checkpoint writes)**. |
 | 8 | `INV-8-ORIGINAL-LOGICAL-TASK-COMPLETED-AFTER-TAKEOVER` | `rel-2026.10.0:payment-engine` preserved the **exact same `childExecutionId` and `idempotencyKey`**, with Step 1 prepared by Worker A (`leaseEpoch = 1`), Step 2 completed by Worker B (`leaseEpoch = 2`), AGBoss `execution_leases.holder_instance_id` matching the committer, and `0` orphaned rows in `child_execution_queue`. |
 
-> **Internal-Schema Diagnostic Note**: [`ClusterSnapshotRepository`](src/repositories/cluster-snapshot.repository.ts) reads AGBoss's internal SQLite tables (`execution_leases`, `checkpoints`, `child_execution_queue`) directly so `INV-7` and `INV-8` can independently audit lease epochs and checkpoint ancestry. This direct table access is a **verification-only diagnostic dependency** coupled to the internal SQLite schema of `@agboss/core@0.1.0`, **not a recommended application integration API**.
+> **Internal-Schema Diagnostic Note**: [`ClusterSnapshotRepository`](src/repositories/cluster-snapshot.repository.ts) reads AGBoss's internal SQLite tables (`execution_leases`, `checkpoints`, `child_execution_queue`) directly so `INV-7` and `INV-8` can independently audit lease epochs and checkpoint ancestry. This direct table access is a **verification-only diagnostic dependency** coupled to the internal SQLite schema of `@agboss/core@0.1.1`, **not a recommended application integration API**.
 
 ---
 
