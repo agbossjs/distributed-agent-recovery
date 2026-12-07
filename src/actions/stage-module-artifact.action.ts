@@ -5,6 +5,7 @@ import {
   type InputOf,
   type OutputOf,
 } from "@agboss/core";
+import { minutes } from "@agboss/core/units";
 import { PreparedModuleCandidateDto } from "../dto/prepared-module-candidate.dto.js";
 import { StagedModuleArtifactDto } from "../dto/staged-module-artifact.dto.js";
 import { ReleaseLedgerService } from "../services/release-ledger.service.js";
@@ -22,6 +23,9 @@ import { WorkerStallService } from "../services/worker-stall.service.js";
   name: "stage-module-artifact-action",
   description:
     "Stages the compiled module artifact in the shared SQLite release ledger through a lease-fenced effect.",
+  effect: "idempotent",
+  // above the drill's stall (AGBOSS_BLOCK_SECONDS, 90 s): the step ends by the fence, never by its own timeout
+  timeout: minutes(5),
   input: {
     preparedCandidate: PreparedModuleCandidateDto,
   },

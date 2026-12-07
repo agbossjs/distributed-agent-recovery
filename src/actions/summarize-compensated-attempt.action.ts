@@ -14,6 +14,7 @@ import { ReleaseInspectionService } from "../services/release-inspection.service
   name: "summarize-compensated-attempt-action",
   description:
     "Reads the post-compensation state from the SQLite release ledger and packages a CompensatedReleaseCandidateDto for the AI recovery planner agent.",
+  effect: "read-only",
   input: {
     releaseRequest: ReleaseRequestDto,
     lockedCandidate: LockedReleaseCandidateDto,

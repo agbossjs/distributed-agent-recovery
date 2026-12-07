@@ -12,6 +12,7 @@ import { ReleaseCompensationService } from "../services/release-compensation.ser
   name: "compensate-release-candidate-action",
   description:
     "Saga compensation handler that removes staged module artifact files from disk and marks the release candidate and all its staged artifacts as COMPENSATED in the shared SQLite ledger.",
+  effect: "idempotent",
   input: {
     releaseRequest: ReleaseRequestDto,
     lockedCandidate: LockedReleaseCandidateDto,

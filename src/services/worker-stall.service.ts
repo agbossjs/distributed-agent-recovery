@@ -33,7 +33,12 @@ export interface StallTarget {
  * (`AGBOSS_OS_FREEZE=true`, `AGBOSS_BLOCK_WORKER_ON_STALL=true`, `AGBOSS_CRASH_WORKER_ON_STALL=true`);
  * the unit tests replace this service.
  */
-@Injectable({ deps: [Clock, ApplicationContext, WorkerStallRepository] })
+@Injectable({
+  // a fault-injection drill, not application behavior: it stops this worker (a stop-the-world pause) and leaves
+  // a mark for the drill's verifier. It cannot sit inside the fence it exists to prove, so it declares no write.
+  effect: "pure",
+  deps: [Clock, ApplicationContext, WorkerStallRepository],
+})
 export class WorkerStallService {
   constructor(
     private readonly clock: Clock,

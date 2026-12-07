@@ -19,6 +19,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node -e 'import(\"node:fs\").then(f => f.cpSync(\"src\", \"dist/src\", { recursive: true, filter: p => !p.endsWith(\".ts\") }))'",
     "check": "agboss check && tsc --noEmit && eslint .",
+    "install:packed": "node scripts/install-packed.mjs",
     "describe": "agboss describe",
     "lint": "eslint .",
     "test": "vitest run",

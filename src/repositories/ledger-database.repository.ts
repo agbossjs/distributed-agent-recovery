@@ -63,8 +63,11 @@ export function ledgerDbOf(handle: LedgerHandle): LedgerDb {
  * (`Idempotency.runOnce`), through the effect's transaction (`effectDb()`): it commits with the
  * effect's stored result, and a worker whose lease was taken over is refused before it writes. A
  * read goes through the connection (`db()`), which waits for any open effect transaction.
+ *
+ * It is the handle, not the writer: the rows are written by the writing repositories (`writes-db`),
+ * which a step reaches only inside `runOnce`; what is asked of this class is a handle and a ping.
  */
-@Injectable({ deps: [SqliteConnection] })
+@Injectable({ effect: "reads", deps: [SqliteConnection] })
 export class LedgerDatabaseRepository {
   constructor(private readonly connection: SqliteConnection) {
     connection.ensureSchema("release-ledger", RELEASE_LEDGER_DDL);

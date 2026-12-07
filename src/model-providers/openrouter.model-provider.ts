@@ -11,6 +11,7 @@ import { minutes, seconds } from "@agboss/core/units";
     baseUrl: env("OPENROUTER_BASE_URL", { default: "https://openrouter.ai/api/v1" }),
   }),
   timeout: seconds(60),
+  maxStreamDuration: minutes(5), // a streamed answer needs a total wall-clock ceiling; timeout bounds only the silence between chunks
   cost: ModelCost.fromResponse(),
   circuitBreakerPolicy: CircuitBreakerPolicy.fixed({
     failureThreshold: 5,

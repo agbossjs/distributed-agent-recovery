@@ -13,6 +13,7 @@ import { ReleaseCandidateService } from "../services/release-candidate.service.j
   name: "verify-release-smoke-gate-action",
   description:
     "Executes the post-staging ABI and smoke verification gate across all staged module artifacts, throwing ReleaseGateFailedError to trigger saga compensation when verification fails.",
+  effect: "idempotent",
   input: {
     releaseRequest: ReleaseRequestDto,
     lockedCandidate: LockedReleaseCandidateDto,

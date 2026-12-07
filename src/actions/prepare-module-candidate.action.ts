@@ -13,6 +13,7 @@ import { ReleaseLedgerService } from "../services/release-ledger.service.js";
   name: "prepare-module-candidate-action",
   description:
     "Compiles and prepares a module candidate under the worker's execution lease before checkpointing.",
+  effect: "idempotent",
   input: {
     moduleTask: ModuleTaskDto,
   },

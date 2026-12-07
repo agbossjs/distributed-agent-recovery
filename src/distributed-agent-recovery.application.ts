@@ -21,6 +21,7 @@ import { ReleaseRecoveryPlannedWorkflowFinish } from "./workflows/release-coordi
   version: "1.1.0",
   storage: ReleaseLedgerDatabaseStorage, // one SQLite file for every instance: leases, queue, checkpoints, the ledger
   modelProvider: OpenRouterModelProvider, // every model of the application: explicit, no default
+  defaults: { actions: { timeout: seconds(60) } }, // a stage step may sit out a worker stall: its own timeout is longer
   workflows: [ReleaseCoordinatorWorkflow, ModuleWorkerWorkflow],
   budgets: [
     ReleaseAppDailyBudget,

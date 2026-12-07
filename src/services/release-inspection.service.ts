@@ -1,8 +1,8 @@
 import { Injectable } from "@agboss/core";
 import { LedgerDatabaseRepository } from "../repositories/ledger-database.repository.js";
 import { LedgerSnapshotRepository } from "../repositories/ledger-snapshot.repository.js";
-import { ReleaseArtifactRepository } from "../repositories/release-artifact.repository.js";
-import { ReleaseCandidateRepository } from "../repositories/release-candidate.repository.js";
+import { ReleaseArtifactQueryRepository } from "../repositories/release-artifact-query.repository.js";
+import { ReleaseCandidateQueryRepository } from "../repositories/release-candidate-query.repository.js";
 import type { LedgerSnapshot } from "../schemas/release-ledger.schema.js";
 import { ReleaseArtifactStoreService } from "./release-artifact-store.service.js";
 
@@ -15,13 +15,14 @@ export interface FailedAttemptInspection {
 
 /** Read-only views of the ledger: the planner's tool, the summary action, the reports. Writes nothing. */
 @Injectable({
-  deps: [LedgerDatabaseRepository, ReleaseArtifactRepository, ReleaseCandidateRepository, ReleaseArtifactStoreService],
+  effect: "reads",
+  deps: [LedgerDatabaseRepository, ReleaseArtifactQueryRepository, ReleaseCandidateQueryRepository, ReleaseArtifactStoreService],
 })
 export class ReleaseInspectionService {
   constructor(
     private readonly ledgerDatabase: LedgerDatabaseRepository,
-    private readonly artifactRepository: ReleaseArtifactRepository,
-    private readonly candidateRepository: ReleaseCandidateRepository,
+    private readonly artifactRepository: ReleaseArtifactQueryRepository,
+    private readonly candidateRepository: ReleaseCandidateQueryRepository,
     private readonly artifacts: ReleaseArtifactStoreService,
   ) {}
 

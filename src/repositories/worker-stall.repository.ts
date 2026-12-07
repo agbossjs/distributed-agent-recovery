@@ -4,7 +4,7 @@ import { workerStallsTable, type WorkerStallRow } from "../schemas/release-ledge
 import { LedgerDatabaseRepository, type LedgerDb } from "./ledger-database.repository.js";
 
 /** The stall drill's marks: which worker froze (or died) inside which module task. */
-@Injectable({ deps: [LedgerDatabaseRepository] })
+@Injectable({ effect: "writes-db", deps: [LedgerDatabaseRepository] })
 export class WorkerStallRepository {
   constructor(private readonly database: LedgerDatabaseRepository) {}
 
