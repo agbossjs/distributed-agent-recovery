@@ -1,5 +1,5 @@
-import { ApplicationContext, Clock, Injectable } from "@agboss/core";
-import { WorkerStallRepository } from "../../src/repositories/worker-stall.repository.js";
+import { AllowAmbientEffects, ApplicationContext, Clock, Idempotency, Injectable } from "@agboss/core";
+import { WorkerStallLookupPort, WorkerStallMarkPort } from "../../src/repositories/worker-stall.repository.js";
 import { StallMode, WorkerStallService } from "../../src/services/worker-stall.service.js";
 
 /** What a test holds of the frozen worker: it entered its stall, and it is let go. */
@@ -40,7 +40,12 @@ export const stallGate = (() => {
  * real service (the same `worker_stalls` row) and then waits on `stallGate` — a process frozen
  * inside its step, as `SIGSTOP` would freeze it — until the test lets it go.
  */
-@Injectable({ deps: [Clock, ApplicationContext, WorkerStallRepository] })
+@AllowAmbientEffects({ reason: "test drill: holds the worker on a gate where the real one is frozen by the OS" })
+@Injectable({
+  effect: "writes-idempotent",
+  reason: "the stall mark is one row per execution, written inside Idempotency.fenced",
+  deps: [Clock, ApplicationContext, Idempotency, WorkerStallLookupPort, WorkerStallMarkPort],
+})
 export class GatedWorkerStallService extends WorkerStallService {
   override mode(): StallMode {
     return StallMode.FreezeProcess;

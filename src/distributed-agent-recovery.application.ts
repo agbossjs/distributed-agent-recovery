@@ -5,6 +5,7 @@ import { ReleaseExecutionBudget } from "./budgets/release-execution.budget.js";
 import { ReleaseTenantDailyBudget } from "./budgets/release-tenant-daily.budget.js";
 import { ReleaseClusterHealthCheck } from "./health-checks/release-cluster.health-check.js";
 import { OpenRouterModelProvider } from "./model-providers/openrouter.model-provider.js";
+import { WorkerStallRepository } from "./repositories/worker-stall.repository.js";
 import { LeaseEvidenceObserver } from "./observers/lease-evidence.observer.js";
 import { ReleaseLedgerDatabaseStorage } from "./storages/release-ledger.database-storage.js";
 import { ModuleFailedWorkflowFinish } from "./workflows/module-worker/module-failed.workflow-finish.js";
@@ -30,7 +31,7 @@ import { ReleaseRecoveryPlannedWorkflowFinish } from "./workflows/release-coordi
   ],
   healthChecks: [ReleaseClusterHealthCheck],
   observers: [LeaseEvidenceObserver],
-  providers: [OpenRouterModelProvider], // the ledger's repositories and services are created on demand, as the dependencies of the components that use them
+  providers: [OpenRouterModelProvider, WorkerStallRepository], // the ledger's repositories and services are created on demand, as the dependencies of the components that use them; the stall repository is named because it is injected by its two ports
   retention: { executionRecords: hours(24 * 30), pauseRecords: hours(24) },
   executionLimits: { maxConcurrentSteps: 1, shutdownTimeout: seconds(15), childClaimTimeout: seconds(120) },
 })

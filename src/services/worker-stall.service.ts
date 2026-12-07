@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { ApplicationContext, Clock, Injectable } from "@agboss/core";
-import { WorkerStallRepository } from "../repositories/worker-stall.repository.js";
+import { AllowAmbientEffects, ApplicationContext, Clock, Idempotency, Injectable } from "@agboss/core";
+import { WorkerStallLookupPort, WorkerStallMarkPort } from "../repositories/worker-stall.repository.js";
 
 /** How the drill takes a worker out of the cluster, chosen by the process that runs it. */
 export enum StallMode {
@@ -33,17 +33,23 @@ export interface StallTarget {
  * (`AGBOSS_OS_FREEZE=true`, `AGBOSS_BLOCK_WORKER_ON_STALL=true`, `AGBOSS_CRASH_WORKER_ON_STALL=true`);
  * the unit tests replace this service.
  */
+@AllowAmbientEffects({
+  reason:
+    "fault-injection drill: reads AGBOSS_* env and suspends/crashes the worker via SIGSTOP/spawnSync/exit(137) to prove lease fencing",
+})
 @Injectable({
-  // a fault-injection drill, not application behavior: it stops this worker (a stop-the-world pause) and leaves
-  // a mark for the drill's verifier. It cannot sit inside the fence it exists to prove, so it declares no write.
-  effect: "pure",
-  deps: [Clock, ApplicationContext, WorkerStallRepository],
+  effect: "writes-idempotent",
+  reason:
+    "the stall mark is one row per execution, written inside Idempotency.fenced while the lease is held; the freeze after it is the drill's fault, not a write",
+  deps: [Clock, ApplicationContext, Idempotency, WorkerStallLookupPort, WorkerStallMarkPort],
 })
 export class WorkerStallService {
   constructor(
     private readonly clock: Clock,
     private readonly applicationContext: ApplicationContext,
-    private readonly stalls: WorkerStallRepository,
+    private readonly idempotency: Idempotency,
+    private readonly lookup: WorkerStallLookupPort,
+    private readonly marks: WorkerStallMarkPort,
   ) {}
 
   mode(): StallMode {
@@ -54,20 +60,24 @@ export class WorkerStallService {
   }
 
   async hasStalled(executionId: string): Promise<boolean> {
-    return (await this.stalls.find(executionId)) !== undefined;
+    return (await this.lookup.find(executionId)) !== undefined;
   }
 
   /** Marks the stall, then takes this worker out of the cluster. Returns when it is back (or at once when the drill is off). */
   async stall(target: StallTarget): Promise<void> {
     const mode = this.mode();
     if (mode === StallMode.Off) return;
-    await this.stalls.insertIfAbsent({
-      ...target,
-      stalledInstanceId: this.applicationContext.instanceId,
-      stalledPid: process.pid,
-      mode,
-      createdAt: this.clock.now().getTime(),
-    });
+    // Only the marker write is fenced (the lease must still be held for it); the freeze comes after, so the
+    // woken zombie reaches the stage write and is refused by the database's fencing token, not by an early check.
+    await this.idempotency.fenced("record-worker-stall", () =>
+      this.marks.insertIfAbsent({
+        ...target,
+        stalledInstanceId: this.applicationContext.instanceId,
+        stalledPid: process.pid,
+        mode,
+        createdAt: this.clock.now().getTime(),
+      }),
+    );
     await this.freeze(mode);
   }
 
