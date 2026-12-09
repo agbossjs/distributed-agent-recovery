@@ -1,12 +1,17 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { provide } from "@agboss/core";
 import { DATABASE_SETTINGS } from "@agboss/core/stores";
 import { testWith, type TestWithOptions } from "@agboss/core/testing";
+import { afterAll } from "vitest";
 import { DistributedAgentRecoveryApplication } from "../../src/distributed-agent-recovery.application.js";
 
 const folder = mkdtempSync(join(tmpdir(), "distributed-agent-recovery-"));
+// the folder goes with the test file that imported this module
+afterAll(() => {
+  rmSync(folder, { recursive: true, force: true });
+});
 let count = 0;
 
 /**
