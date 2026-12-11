@@ -1,6 +1,6 @@
 {
   "name": "distributed-agent-recovery",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Distributed AI workflow recovery, saga compensation, and zombie worker lease fencing with AGBoss",
   "license": "Apache-2.0",
@@ -13,8 +13,7 @@
     "url": "https://github.com/agbossjs/distributed-agent-recovery.git"
   },
   "agboss": {
-    "application": "src/distributed-agent-recovery.application.ts",
-    "skills": false
+    "application": "src/distributed-agent-recovery.application.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node -e 'import(\"node:fs\").then(f => f.cpSync(\"src\", \"dist/src\", { recursive: true, filter: p => !p.endsWith(\".ts\") }))'",
