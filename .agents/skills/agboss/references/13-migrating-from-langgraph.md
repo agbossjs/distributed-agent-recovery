@@ -443,7 +443,7 @@ import { OrderFactsDto } from "../dto/order-facts.dto.js";
 import { OrderLookupDto } from "../dto/order-lookup.dto.js";
 import { OrderBookService } from "../services/order-book.service.js";
 
-@Tool({ name: "order-lookup-tool", description: "What is known about an order", input: OrderLookupDto, output: OrderFactsDto, deps: [OrderBookService] })
+@Tool({ name: "order-lookup-tool", description: "What is known about an order", effect: "read-only", input: OrderLookupDto, output: OrderFactsDto, deps: [OrderBookService] })
 export class OrderLookupTool {
   constructor(private readonly orderBookService: OrderBookService) {}
 
@@ -466,6 +466,7 @@ import { RefundApiService } from "../services/refund-api.service.js";
 @Tool({
   name: "issue-signed-off-refund-tool",
   description: "Issues a large refund — a supervisor signs it off first",
+  effect: "at-least-once", reason: "the refund API takes the call's idempotency key, so a repeat is one refund",
   input: RefundOrderDto,
   output: RefundIssuedDto,
   approval: RefundSignOffToolApproval, // the target, never its channel
@@ -679,10 +680,13 @@ import { RefundIssuedDto } from "../dto/refund-issued.dto.js";
 import { ReplyDraftDto } from "../dto/reply-draft.dto.js";
 import { SupportRequestDto } from "../dto/support-request.dto.js";
 import { RefundApiService } from "../services/refund-api.service.js";
+import { seconds } from "@agboss/core/units";
 
 @Action({
+  timeout: seconds(30),
   name: "issue-refund-action",
   description: "Issues a refund below the sign-off limit",
+  effect: "at-least-once", reason: "the refund API takes the step's idempotency key, so a repeat is one refund",
   input: { request: SupportRequestDto, draft: ReplyDraftDto },
   output: RefundIssuedDto,
   deps: [RefundApiService, ExecutionContext],
@@ -763,8 +767,10 @@ import { HandOverWorkflowFinish } from "./hand-over.workflow-finish.js";
 import { RefundIssuedWorkflowFinish } from "./refund-issued.workflow-finish.js";
 import { ReplyStuckWorkflowFinish } from "./reply-stuck.workflow-finish.js";
 import { SupportWorkflowStart } from "./support.workflow-start.js";
+import { seconds } from "@agboss/core/units";
 
 @Workflow({
+  defaults: { actions: { timeout: seconds(30) } },
   name: "support-workflow",
   version: "1.0.0",
   historyTtl: Ttl.Forever,
@@ -856,6 +862,7 @@ import { minutes } from "@agboss/core/units";
   description: "OpenRouter — every chat model of the application",
   driver: OpenRouterDriver({ apiKey: secret("OPENROUTER_API_KEY") }),
   timeout: minutes(2),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromResponse(),
 })
 export class OpenRouterModelProvider {}

@@ -127,10 +127,13 @@ import { Action, ExecutionContext, type ActionHandler, type InputOf, type Output
 import { ShortlistSavedDto } from "../dto/shortlist-saved.dto.js";
 import { ShortlistDto } from "../dto/shortlist.dto.js";
 import { ShortlistStoreService } from "../services/shortlist-store.service.js";
+import { seconds } from "@agboss/core/units";
 
 @Action({
+  timeout: seconds(30),
   name: "save-shortlist-action",
   description: "Saves the shortlist",
+  effect: "at-least-once", reason: "the shortlist is saved under the step's idempotency key, so a repeat overwrites the same row",
   input: { shortlist: ShortlistDto },
   output: ShortlistSavedDto,
   deps: [ExecutionContext, ShortlistStoreService],
@@ -239,8 +242,10 @@ import { JobSearchWorkflowStart } from "./job-search.workflow-start.js";
 import { NoMatchWorkflowFinish } from "./no-match.workflow-finish.js";
 import { ShortlistSavedWorkflowFinish } from "./shortlist-saved.workflow-finish.js";
 import { TooManyJobsWorkflowFinish } from "./too-many-jobs.workflow-finish.js";
+import { seconds } from "@agboss/core/units";
 
 @Workflow({
+  defaults: { actions: { timeout: seconds(30) } },
   name: "shortlist-workflow",
   version: "1.0.0",
   historyTtl: Ttl.Forever,
@@ -312,6 +317,7 @@ import { minutes } from "@agboss/core/units";
   description: "OpenRouter — every chat model of the application",
   driver: OpenRouterDriver({ apiKey: secret("OPENROUTER_API_KEY") }),
   timeout: minutes(2),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromResponse(),
 })
 export class OpenRouterModelProvider {}
@@ -454,6 +460,7 @@ import { kilobytes, seconds } from "@agboss/core/units";
 @Tool({
   name: "read-document-tool",
   description: "Reads the text of an attached document by its link",
+  effect: "read-only",
   input: FileDto, // { mediaType, filename?, url } — the model passes the link, not the bytes
   output: DocumentTextDto,
   timeout: seconds(20),

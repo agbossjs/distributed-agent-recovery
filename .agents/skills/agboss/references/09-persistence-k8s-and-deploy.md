@@ -17,7 +17,7 @@ store packages (`@agboss/postgres`, `@agboss/mongodb`, `@agboss/redis`). The sto
 — a store class listed in `providers` beside `storage` is `[storage.providers-conflict]`, a workflow's
 `providers` is `[di.infrastructure-in-workflow]`. With no `storage` the built-in in-memory stores run
 (`InMemoryDatabaseStorage`): nothing shared between instances, nothing survives a restart, and the
-`[application.in-memory-…]` warnings say so (an error under `--strict`).
+`[application.in-memory-…]` warnings say so (an error under `language: { warnings: error }`).
 
 | What the database holds              | Used by                                                                        |
 | ------------------------------------ | ------------------------------------------------------------------------------ |
@@ -233,6 +233,7 @@ import { minutes } from "@agboss/core/units";
   description: "OpenRouter — every chat model of the application",
   driver: OpenRouterDriver({ apiKey: secret("OPENROUTER_API_KEY") }),
   timeout: minutes(2),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromResponse(),
 })
 export class OpenRouterModelProvider {}
@@ -263,6 +264,7 @@ import { ClaimWorkflow } from "./claims/workflows/claim/claim.workflow.js";
   retention: {
     pauseRecords: hours(24), // resolved pause records kept this long, then swept
     executionRecords: hours(24 * 30), // each root execution's history, 30 days after it ended
+    fullPayloadGraceWindow: hours(72), // opt-in (#865): strip unflagged heavy payloads after 72 h (default Ttl.Forever)
   },
   executionLimits: {
     shutdownTimeout: seconds(25), // under the platform's 30 s grace period and the 30 s lease
@@ -339,6 +341,7 @@ exporter to a Collector); none given → no metrics, nothing loaded. `testWith(A
 | `agboss.instance.costs.unknown_unrecorded`                                              | counter                                                     | `workflow`                                | `sum`                                    |
 | `agboss.instance.pauses.opened` / `.timeout_changed` / `.reassigned`                    | counter, `{pause}` (#943)                                   | `workflow`, `target`, `channel`           | `sum`                                    |
 | `agboss.instance.pauses.closed` / `.answers_not_taken`                                  | counter, `{pause}` (#943)                                   | `workflow`, `target`, `channel`, `reason` | `sum`                                    |
+| `agboss.instance.pauses.poll_failures`                                                  | counter, `{poll}` (#1492)                                   | `workflow`, `target`, `channel`           | `sum`                                    |
 | `agboss.instance.pauses.time_to_answer`                                                 | histogram, `s`, human answers only (#943)                   | `workflow`, `target`, `channel`           | `sum` the buckets                        |
 | `agboss.cluster.pauses.notices.waiting` / `.dead`                                       | gauge, `{mailbox}`, read from the pause store (#943)        | —                                         | `max` — every pod reports the same value |
 
@@ -399,7 +402,7 @@ Reconciliation…)` when the lookup reads the other system's own records, `Outbo
 
 ## Stop, pause, unpause and cancel an execution
 
-Four operator commands, each on a thread, each durable on the tree's lease row (the database is the
+Four operator commands, each on a thread, each durable on the tree's fence row (the database is the
 authority, whatever a coordination store says) and each idempotent — a repeat writes again, so a
 command that died half way is completed by the operator's retry. Precedence is `Cancel > Stop > Pause`.
 
@@ -569,7 +572,7 @@ npx agboss hub show hub/ --html .artifacts/mesh.html
 - **Blast radius & federation**: every contract a snapshot declares (`application.contracts`, an
   `@A2AAgent` or an `@McpServer` tool with a target) is a **declared edge**, consumer → producer —
   dashed in the graph when no record shows a call, a producer no snapshot describes a dashed box
-  ("producer not among the inputs"). The problems are `agboss check --federation`'s own: the hub
+  ("producer not among the inputs"). The problems are `agboss check --against`'s own: the hub
   calls the same `checkFederation` over the newest snapshot of every application, so it lists the
   same `[federation.incompatible-schema]` / `[federation.missing-target]` with the same blast radius
   (the consumer's workflows and tools), and draws a broken contract red. Beside them, each

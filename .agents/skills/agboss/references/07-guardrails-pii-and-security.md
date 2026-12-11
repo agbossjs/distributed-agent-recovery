@@ -440,6 +440,7 @@ import { minutes } from "@agboss/core/units";
   description: "OpenRouter — every chat model of the application",
   driver: OpenRouterDriver({ apiKey: secret("OPENROUTER_API_KEY") }),
   timeout: minutes(2),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromResponse(),
 })
 export class OpenRouterModelProvider {}
@@ -503,6 +504,23 @@ Actions: `PiiAction.mask()` → `<israeli-id>`; `mask({ keepLast: 4 })` /
 `mask({ keepDomain: true })` / `mask({ pattern })` → `•••• 4242`;
 `tokenize()` → `<email:7f3a91>`; `block("…")` or `block()` with
 `implements PiiRefusal`.
+
+## Erasing a person
+
+`app.eraseData(selection, options)` (`agboss erase`) erases by key, behind the cancel fence: `{ tenantId }`,
+`{ tenantId, ownerId }` or `{ tenantId, threadId }` — a durable job that blocks new starts, cancels and drains
+the live trees, marks each tree erased for good and then runs every store's data map (rows deleted; fenced effects
+and outbound calls keep their key and lose their payload). The report says what was erased, kept and out of reach.
+`app.erasureStatus(jobId)` and `app.cancelErasure(jobId)` (phase 1 only) read and call it off.
+
+A fourth selector anonymises instead of deleting: `{ tenantId, actorId }` replaces an actor's id (who answered a pause,
+was assigned, gave a command) in the six stores that name one by one tenant-scoped, one-way pseudonym
+(`"anon:" + 32 hex`); `anonymiseOrgId: true` also replaces its `orgId`. The key is
+`@DatabaseStorage({ anonymisationSecret })` or, derived, `piiSecret`; with neither the request fails closed. An actor
+that is the one assignee of an open pause refuses it (`erasure.blocked-by-open-pauses`, with the `pauseIds`) unless
+`reassignOpenPausesTo` moves those pauses. A rewrite recorded with the job keeps a run that is still running from
+writing the id back. A decision's `ApprovalRecord.by` never names the person (`"an approver"`, `"the thread's owner"`
+or the channel's name). The free text an actor wrote stays.
 
 ## Testing
 

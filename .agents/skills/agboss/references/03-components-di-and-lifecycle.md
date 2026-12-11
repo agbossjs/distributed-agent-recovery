@@ -12,11 +12,11 @@ Which primitive to pick: `01-composition-and-architecture.md`; the flow: `02-flo
 | `@Workflow` (`workflows/<workflow-name>/<workflow-name>.workflow.ts`)                              | —                                                                                                                               | `name` (`-workflow`), `version`, `historyTtl` (required), `flow`, `providers` / `services`, `modelProvider`, `defaults`, `executionLimits` (`maxSteps`, `maxDepth`, `maxConcurrency`, `maxPathDepth`), `placement`, `budget`, `filePolicy`, `guardrails`, `toolInterceptors`, `piiPolicies`, `memory`, `promptVariables`                                                                                                                                                                                                                                                         |
 | `@WorkflowStart` / `@WorkflowFinish` (`workflows/<workflow-name>/*.workflow-{start,finish}.ts`)    | none: a finish is a pure boundary port (no `deps`, no `input`)                                                                  | `name`, `description`, `input` (start) / `output` (finish: a DTO or `listOf(…)`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `@Agent` (`agents/<name>/<name>.agent.ts` + `<name>.prompt.md`)                                    | none: the framework runs its loop                                                                                               | `model`, `modelProvider`, `prompt` (+ `promptVariables`), `input`, `output`, `tools`, `executionLimits` (`maxToolCalls`, `maxVisits`, `maxRetries`, `maxModelCalls`), `maxTokens`, `reasoning`, `temperature`, `cache`, `files`, `rag`, `judges`, `memory`, `guardrails`, `toolInterceptors`, `piiPolicies`                                                                                                                                                                                                                                                                      |
-| `@Tool` (`tools/<name>.tool.ts`, DTOs in `dto/<name>.dto.ts`)                                      | `execute(input)`: the output, or a promise of it                                                                                | `input`, `output`, `timeout: seconds(…)` (default 30 s), `maxResultSize: kilobytes(…)`, `approval` (a `@ToolApproval` target), `readOnly`, `toolInterceptors`, `deps`                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `@Tool` (`tools/<name>.tool.ts`, DTOs in `dto/<name>.dto.ts`)                                      | `execute(input)`: the output, or a promise of it                                                                                | `input`, `output`, `timeout: seconds(…)` (default 30 s), `maxResultSize: kilobytes(…)`, `approval` (a `@ToolApproval` target), `effect` (required: `"read-only"` / `"idempotent"` / `"at-least-once"` + `reason`), `toolInterceptors`, `deps`                                                                                                                                                                                                                                                                                                                                    |
 | `@Action` (`actions/<name>.action.ts`)                                                             | `ActionHandler<Self>`: `execute(input)`, sync or async                                                                          | `input` (fields from the scope), `output`, `timeout` (none by default), `compensateWith`, `committedBy`, `deps`                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `@Router` (`routers/<name>/<name>.router.ts` (+ `<name>.prompt.md`))                               | code: `RouterHandler<Self>`: `route(input)`                                                                                     | `decidedBy`, `input`, `routes`, `maxVisits`; model: `model`, `modelProvider`, `prompt`; code: `deps`                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `@Arbiter` (`arbiters/<name>/<name>.arbiter.ts` (+ `<name>.prompt.md`))                            | code: `@Arbitrate(…targets)` methods for the targets of the launch                                                              | model: `model`, `modelProvider`, `prompt`, `criteria`; code: `deps` (an `ArbiterModel` for the hard cases)                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `@Judge` (`judges/<name>/<name>.judge.ts` (+ `<name>.prompt.md`))                                  | `judge(input)`, sync or async                                                                                                   | `name`, `output` (the answer's shape), `prompt`, `threshold`, `model` / `modelProvider` (with `JudgeModel` in `deps`), `deps`                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `@Arbiter` (`arbiters/<name>/<name>.arbiter.ts` (+ `<name>.prompt.md`))                            | code: `@Arbitrate(…targets)` methods for the targets of the launch                                                              | model: `model`, `modelProvider`, `prompt`, `criteria`; code: `deps` (an `ArbiterChatModel` for the hard cases)                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `@Judge` (`judges/<name>/<name>.judge.ts` (+ `<name>.prompt.md`))                                  | `judge(input)`, sync or async                                                                                                   | `name`, `output` (the answer's shape), `prompt`, `threshold`, `model` / `modelProvider` (with `JudgeChatModel` in `deps`), `deps`                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `@Rag` (`rag/<name>.rag.ts`, `@agboss/core/rag`)                                                   | `RagSource`: `retrieve(query, { topK, signal, scopeId })`                                                                       | `name` (`-rag`), `description`, `scope`, `topK`, `reranker`, `deps`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `@Memory` (`memories/<name>/<name>.memory.ts` (+ `<name>.prompt.md`))                              | none; a code compaction: a `compact(input)` method (no `implements`)                                                            | `name` (`-memory`), `description`, `ttl`, `uncompactedTurns`, `turnsBetweenCompactions`, `compaction: { strategy, prompt, modelProvider, model, summaryQueueLength, summaryMaxTokens }` or `compact()` + `deps`; `NoMemory` is the built-in "no earlier turn"                                                                                                                                                                                                                                                                                                                    |
 | `@InputGuardrail` / `@OutputGuardrail` (`guardrails/<name>/<name>.guardrail.ts`)                   | code: `InputGuardrailHandler` / `OutputGuardrailHandler`                                                                        | `name`, `description`; model: `model`, `modelProvider`, `prompt`, `threshold`, `refusal`; code: `deps`                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -139,6 +139,7 @@ import { CrmClientService } from "../services/crm-client.service.js";
 @Tool({
   name: "customer-lookup-tool",
   description: "Looks a customer up in the CRM by email",
+  effect: "read-only",
   input: CustomerQueryDto,
   output: CustomerDto,
   timeout: seconds(5), // there is no timeoutMs
@@ -327,18 +328,19 @@ export class DecisionsModelProvider {}
 ```ts file=src/desk/judges/cites-source/cites-source.judge.ts
 import { DecisionsModelProvider } from "../../../model-providers/decisions.model-provider.js";
 // judges/cites-source/cites-source.judge.ts — runs on the agent's answer, as its DTO
-import { Decision, Judge, JudgeModel, JudgeVerdict, type JudgeHandler, type JudgeInput } from "@agboss/core";
+import { Decision, Judge, JudgeDecisionModel, JudgeVerdict, type JudgeHandler, type JudgeInput } from "@agboss/core";
 import { DeskAnswerDto } from "../../dto/desk-answer.dto.js";
 
 @Judge({
+  maxModelCalls: 4,
   name: "cites-source-judge",
   model: "typesafe/jev-1.13", // a decision model: judgeModel.decide; a chat model: judgeModel.invoke
   modelProvider: DecisionsModelProvider,
   output: DeskAnswerDto, // the agent's output shape: a DTO, oneOf(A, B), listOf(X) or PlainTextDto
-  deps: [JudgeModel],
+  deps: [JudgeDecisionModel],
 })
 export class CitesSourceJudge implements JudgeHandler<DeskAnswerDto> {
-  constructor(private readonly judgeModel: JudgeModel) {}
+  constructor(private readonly judgeModel: JudgeDecisionModel) {}
 
   async judge({ output, task }: JudgeInput<DeskAnswerDto>): Promise<JudgeVerdict> {
     const answers = await this.judgeModel.decide({
@@ -354,7 +356,7 @@ export class CitesSourceJudge implements JudgeHandler<DeskAnswerDto> {
 
 ```ts file=src/desk/agents/support/support.agent.ts
 // agents/support/support.agent.ts — every model setting in one place; the prompt in a file next to it
-import { Agent, TokenLimit } from "@agboss/core";
+import { Agent } from "@agboss/core";
 import { WorkflowStartTextDto } from "@agboss/core/dto";
 import { Reasoning, ReasoningEffort } from "@agboss/core/models";
 import { ConversationMemory } from "../../memories/conversation/conversation.memory.js";
@@ -373,8 +375,8 @@ import { CustomerLookupTool } from "../../tools/customer-lookup.tool.js";
   tools: [CustomerLookupTool],
   executionLimits: { maxToolCalls: 4, maxRetries: 1 },
   rag: [HelpCenterRag], // its passages come with the input
-  reasoning: Reasoning.on({ effort: ReasoningEffort.Low }), // not `thinking`
-  maxTokens: TokenLimit.ModelMax, // the only way to say "no output cap"
+  reasoning: Reasoning.on({ effort: ReasoningEffort.Low, budget: { tokens: 1024 } }), // not `thinking`
+  maxTokens: 2048, // or defaults.models.maxTokens: there is no built-in value and no "model's maximum"
   judges: [CitesSourceJudge],
   memory: ConversationMemory, // its ttl, its window of recent turns and what is older
 })
@@ -510,6 +512,7 @@ import { minutes } from "@agboss/core/units";
   description: "OpenRouter — every chat model of the application",
   driver: OpenRouterDriver({ apiKey: secret("OPENROUTER_API_KEY") }),
   timeout: minutes(2),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromResponse(),
 })
 export class OpenRouterModelProvider {}
@@ -566,6 +569,10 @@ export class DeskApplication {}
   error). Open pools and subscriptions in `onStart`, close them in `onDestroy`.
 - **No component state**: fields are `private readonly` constructor parameters; `this.cache = …`
   fails lint (`agboss/no-component-state`). A cache or a dedup set is a service over external storage.
+  `agboss check` reads the source too (`[state.instance-field]`, `[state.static-field]`,
+  `[state.module-binding]`, a helper module included). The deliberate exception is the class
+  decorator `@AllowInProcessState({ reason })` — a non-empty reason, printed by `agboss describe`
+  and part of `configHash`; it accepts that component's state and lifts no other rule.
 
 ## Your own errors
 
@@ -591,13 +598,13 @@ export class OrderNotFoundError extends AGBossError {
 Injected like any dependency, read only while a step runs (outside → `ExecutionContextUnavailableError`,
 `context.unavailable`):
 
-| Token                                  | Gives                                                                                                                                                                                                                                                                                                                                                       |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ExecutionContext`                     | `executionId`, `threadId`, `ownerId`, `tenant` (`tenantId`, `weight`, `.application`), `signal` (the execution's, and in a tool call the call's timeout too), `workflow` (`name`, `version`, `configHash`), `step` (`nodeId`, `visitNumber`, `itemIndex`, `copyNumber`, `callId`, `idempotencyKey`), the tree (`parent`, `root`, `depth`, `executionOf(W)`) |
-| `SpendRecorder`                        | `record({ service, cost: usd(…) })` — a non-model cost of a tool or action, counted in the budgets (`[spend.outside-step]` outside a step)                                                                                                                                                                                                                  |
-| `JudgeModel`                           | a judge's own model: `invoke(text)` on a chat model, `decide({ state, questions })` on a decision model (else `ConfigError.ModelKind`)                                                                                                                                                                                                                      |
-| `ApplicationContext` / `TenantContext` | the levels above: `name`, `version`, `instanceId`, `startedAt`, `profiles`, `host`; the tenant's `tenantId`, `weight` and the project's fields                                                                                                                                                                                                              |
-| `DecisionModel`                        | closed questions to a decision model from a tool or an action: `decide({ state, questions }, { model?, modelProvider? })` — its cost is the step's (budgets, ledger, `decision:<consumer>` in the spend); the provider is the cascade's, so a decisions `modelProvider` is named on the workflow or in the options                                          |
+| Token                                   | Gives                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ExecutionContext`                      | `executionId`, `threadId`, `ownerId`, `tenant` (`tenantId`, `weight`, `.application`), `signal` (the execution's, and in a tool call the call's timeout too), `workflow` (`name`, `version`, `configHash`), `step` (`nodeId`, `visitNumber`, `itemIndex`, `copyNumber`, `callId`, `idempotencyKey`), the tree (`parent`, `root`, `depth`, `executionOf(W)`) |
+| `SpendRecorder`                         | `record({ service, cost: usd(…) })` — a non-model cost of a tool or action, counted in the budgets (`[spend.outside-step]` outside a step)                                                                                                                                                                                                                  |
+| `JudgeChatModel` / `JudgeDecisionModel` | a judge's own model: `invoke(text)` on a chat model, `decide({ state, questions })` on a decision model (else `ConfigError.ModelKind`)                                                                                                                                                                                                                      |
+| `ApplicationContext` / `TenantContext`  | the levels above: `name`, `version`, `instanceId`, `startedAt`, `profiles`, `host`; the tenant's `tenantId`, `weight` and the project's fields                                                                                                                                                                                                              |
+| `DecisionModel`                         | closed questions to a decision model from a tool or an action: `decide({ state, questions }, { model?, modelProvider? })` — its cost is the step's (budgets, ledger, `decision:<consumer>` in the spend); the provider is the cascade's, so a decisions `modelProvider` is named on the workflow or in the options                                          |
 
 A closed decision from your own code — "is this ticket urgent?" without a router — injects `DecisionModel`
 (`deps: [DecisionModel]`), in a `@Tool` or an `@Action` (or a service of theirs):
@@ -631,10 +638,13 @@ import { Action, Decision, DecisionModel } from "@agboss/core";
 import { DecisionsModelProvider } from "../../model-providers/decisions.model-provider.js";
 import { TicketDto } from "../dto/ticket.dto.js";
 import { TriageDto } from "../dto/triage.dto.js";
+import { seconds } from "@agboss/core/units";
 
 @Action({
+  timeout: seconds(30),
   name: "triage-ticket-action",
   description: "Decides whether a ticket is urgent",
+  effect: "read-only",
   input: { ticket: TicketDto },
   output: TriageDto,
   deps: [DecisionModel],
@@ -678,7 +688,7 @@ export class TriageTicketAction {
   `maxRetries` are spent the step fails with `StepError.QualityGate` (`rejections: [{ judge, reason }]`).
 
 <!-- snippet-context
-import { Judge, JudgeModel, JudgeVerdict, oneOf, type JudgeHandler, type JudgeInput } from "@agboss/core";
+import { Judge, JudgeChatModel, JudgeVerdict, oneOf, type JudgeHandler, type JudgeInput } from "@agboss/core";
 import { Integer, Text } from "@agboss/core/dto";
 class OfferDto {
   @Integer({ prompt: "the salary offered" })
@@ -691,7 +701,7 @@ class RefusalDto {
 -->
 
 ```ts file=src/desk/judges/offer-range/offer-range.judge.ts
-@Judge({ name: "offer-range-judge", model: "moonshotai/kimi-k2.6", output: oneOf(OfferDto, RefusalDto), deps: [JudgeModel] })
+@Judge({ name: "offer-range-judge", model: "moonshotai/kimi-k2.6", output: oneOf(OfferDto, RefusalDto), deps: [JudgeChatModel], maxModelCalls: 4 })
 export class OfferRangeJudge implements JudgeHandler<OfferDto | RefusalDto> {
   judge(input: JudgeInput<OfferDto | RefusalDto>): Promise<JudgeVerdict> {
     if (!(input.output instanceof OfferDto)) return Promise.resolve(JudgeVerdict.passed());
@@ -709,7 +719,7 @@ export class OfferRangeJudge implements JudgeHandler<OfferDto | RefusalDto> {
 An arbiter decides whether one branch's answer of a parallel launch counts toward a quorum
 (`.arbitratedBy(X)`, reference 02). By code: `@Arbitrate(A, B)` methods covering every target of the
 launch once, typed by those targets' output (`[arbiter.unhandled-target]`, `[arbiter.unknown-target]`,
-`[arbiter.duplicate-target]`); with `deps: [ArbiterModel]` the code also asks its own model; by model:
+`[arbiter.duplicate-target]`); with `deps: [ArbiterChatModel]` the code also asks its own model; by model:
 `model`, `prompt` and one `criteria` entry per target.
 
 ```ts file=src/desk/arbiters/has-answer/has-answer.arbiter.ts
@@ -820,8 +830,8 @@ export class AuditToolInterceptor {
   field, field by field — the most specific set value wins: `defaults.models` (`temperature`,
   `maxTokens`, `reasoning`, `cache`), `defaults.router.model`, `defaults.guardrail.model`,
   `defaults.tools` (`maxToolCalls`, `maxResultSize`). `npx agboss describe` prints where each value came from.
-- **Reasoning** is `Reasoning.modelDecides()`, `Reasoning.on({ effort: ReasoningEffort.High })`,
-  `Reasoning.on({ budget: { tokens: 2000 } })` or `Reasoning.off()` (`@agboss/core/models`); there is no
+- **Reasoning** is `Reasoning.on({ budget: { tokens: 2000 } })`, `Reasoning.on({ effort: ReasoningEffort.High, budget: { tokens: 2000 } })`
+  or `Reasoning.off()` — the budget is required, there is no `Reasoning.modelDecides()` (`@agboss/core/models`); there is no
   `thinking` option.
 - **Units** (`@agboss/core/units`): `seconds()`, `minutes()`, `hours()` for every timeout, deadline and
   retention; `usd()` for money (`Usd`); `kilobytes()` for sizes. A bare number does not compile.
@@ -974,15 +984,18 @@ export class AirlineService {
 
 ```ts file=src/booking/actions/release-seat.action.ts
 // the undo: reads only what the path holds right after the action it undoes
-import { Action, ExecutionContext, type ActionHandler, type InputOf } from "@agboss/core";
+import { Action, ExecutionContext, Idempotency, type ActionHandler, type InputOf } from "@agboss/core";
 import { SeatHoldDto } from "../dto/seat-hold.dto.js";
 import { AirlineService } from "../services/airline.service.js";
+import { seconds } from "@agboss/core/units";
 
 @Action({
+  timeout: seconds(30),
   name: "release-seat-action",
   description: "Releases a held seat",
+  effect: "idempotent",
   input: { hold: SeatHoldDto },
-  deps: [AirlineService, ExecutionContext],
+  deps: [AirlineService, ExecutionContext, Idempotency],
 })
 export class ReleaseSeatAction implements ActionHandler<ReleaseSeatAction> {
   constructor(
@@ -1002,8 +1015,9 @@ export class ReleaseSeatAction implements ActionHandler<ReleaseSeatAction> {
 import { Action, type ActionHandler, type InputOf, type OutputOf } from "@agboss/core";
 import { SeatHoldDto } from "../dto/seat-hold.dto.js";
 import { TicketIssuedDto } from "../dto/ticket-issued.dto.js";
+import { seconds } from "@agboss/core/units";
 
-@Action({ name: "issue-ticket-action", description: "Issues the ticket", input: { hold: SeatHoldDto }, output: TicketIssuedDto })
+@Action({ name: "issue-ticket-action", description: "Issues the ticket", effect: "at-least-once", reason: "the airline issues a ticket by booking reference, so a repeat is one ticket", input: { hold: SeatHoldDto }, output: TicketIssuedDto, timeout: seconds(30) })
 export class IssueTicketAction implements ActionHandler<IssueTicketAction> {
   execute(input: InputOf<IssueTicketAction>): Promise<OutputOf<IssueTicketAction>> {
     return Promise.resolve({ ticketNumber: `T-${input.hold.holdId}` });
@@ -1018,10 +1032,13 @@ import { SeatRequestDto } from "../dto/seat-request.dto.js";
 import { AirlineService } from "../services/airline.service.js";
 import { IssueTicketAction } from "./issue-ticket.action.js";
 import { ReleaseSeatAction } from "./release-seat.action.js";
+import { seconds } from "@agboss/core/units";
 
 @Action({
+  timeout: seconds(30),
   name: "hold-seat-action",
   description: "Holds a seat",
+  effect: "at-least-once", reason: "the airline holds a seat by the step's idempotency key, so a repeat is one hold",
   input: { request: SeatRequestDto },
   output: SeatHoldDto,
   compensateWith: ReleaseSeatAction, // an @Action: [action.compensator-not-an-action] otherwise

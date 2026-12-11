@@ -186,6 +186,7 @@ import { TaxRate } from "../dto/tax-rate.dto.js";
 @Tool({
   name: "tax-rate-tool",
   description: "The VAT rate of a country (a paid API)",
+  effect: "read-only",
   input: TaxQuery,
   output: TaxRate,
   timeout: seconds(5),
@@ -250,6 +251,7 @@ import { minutes, seconds, usd } from "@agboss/core/units";
   }),
   models: { default: "backup/kimi" },
   timeout: minutes(1),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromPrices({
     "backup/kimi": { inputPerMillion: usd(0.4), outputPerMillion: usd(1.6) },
   }),
@@ -290,8 +292,9 @@ import { BackupModelProvider } from "./backup.model-provider.js";
     routing: { sort: ProviderSort.Price }, // OpenRouter's routing between upstreams
   }),
   timeout: minutes(2), // per attempt, from the moment the call has room
+  maxStreamDuration: minutes(5), // a streamed answer in total, whatever chunks keep coming
   cost: ModelCost.fromResponse(), // OpenRouter reports each call's cost: exact
-  reasoning: Reasoning.modelDecides(), // components may override it (reasoning: Reasoning.on(…))
+  reasoning: Reasoning.off(), // components may override it (reasoning: Reasoning.on(…))
   promptCaching: PromptCaching.on({
     retention: CacheRetention.FiveMinutes,
     cachedParts: [CachedPart.SystemPrompt, CachedPart.Tools, CachedPart.History],
@@ -348,7 +351,7 @@ slug, `fireworks`), `sort` (`ProviderSort`), `quantizations` (`Quantization.Bf16
 (`allow_fallbacks`). Pin the host and precision when results must not drift between upstreams
 (evals, a benchmark): `routing: { only: ["fireworks"], quantizations: [Quantization.Bf16],
 allowFallbacks: false }`. Every call's `UsageRecord.servedBy` names the host that served it
-(OpenRouter's `provider`, a plain or a streamed answer). `npx agboss check --models` checks each
+(OpenRouter's `provider`, a plain or a streamed answer). `npx agboss gate check --models` checks each
 served model's endpoints: a pinned host that does not serve it, or no allowed host at a pinned
 quantization, is `[model.no-matching-endpoint]`; the endpoints are never asked at start. Other drivers'
 options: `OpenAiCompatibleDriver({ baseUrl, apiKey?, headers?, requestFields? })` (the request fields an
@@ -431,7 +434,8 @@ import { BedrockSdkClient } from "../services/bedrock-sdk-client.service.js";
   name: "bedrock-model-provider",
   description: "AWS Bedrock through its SDK",
   model: "bedrock/claude", // the default model of a component that names none
-  timeout: minutes(2), // per attempt: request.signal aborts at it
+  timeout: minutes(2),                                  // per attempt: request.signal aborts at it
+  maxStreamDuration: minutes(5),                      // the whole streamed answer, from the request, however many chunks come
   cost: ModelCost.fromPrices({
     "bedrock/claude": { inputPerMillion: usd(3), outputPerMillion: usd(15) },
   }),
@@ -470,8 +474,8 @@ export class BedrockModelProvider implements ModelProviderHandler {
 - **The request** (`ModelProviderRequest`): `model` (a fallback's mapped one), `messages`
   (`ModelProviderMessage { role: ModelProviderMessageRole, text, toolCalls?, toolCallId? }`, text
   only, masked), `tools` (`ModelProviderToolDefinition { name, description, parameters }` — the
-  agent's own and its `answer-<dto>` tools), `temperature`, `maxTokens` (`undefined` =
-  `TokenLimit.ModelMax`), `reasoning`, `promptCaching`, `signal` (pass it to the SDK; an SDK that
+  agent's own and its `answer-<dto>` tools), `temperature`, `maxTokens` (always
+  set, #1462), `reasoning`, `promptCaching`, `signal` (pass it to the SDK; an SDK that
   ignores it is cut at `timeout` anyway, a `Timeout`).
 - **The answer** (`ModelProviderResponse`): `text`, `toolCalls?` (`ModelProviderToolCall { id,
 name, arguments }`), `usage` (`TokenUsage { inputTokens, outputTokens, cacheReadTokens,
@@ -497,7 +501,7 @@ AsyncIterable<string>, result: Promise<ModelProviderStreamResult> }`, as the Ver
   `app.close()` a created transport gets `onStop` / `onDestroy` in the usual order; one never
   called gets no hook.
 - `capabilities(model, connection)` is optional on a transport: given, it is checked at start like
-  an HTTP provider's; absent, its models' settings are not checked (`npx agboss check --models`
+  an HTTP provider's; absent, its models' settings are not checked (`npx agboss gate check --models`
   never creates a transport). `npx agboss describe` prints `bedrock-model-provider →
 BedrockModelProvider (…) · transport: BedrockModelProvider.complete()`
   and each `model: bedrock/claude → bedrock-model-provider`; the class is in `configHash`.
@@ -516,7 +520,7 @@ broken connection, refused key, unknown model, used-up quota) — never a caller
 model cannot take, or a request refused as wrong (400, 422). Each hop is asked for the model its
 `models` entry names, else the same role of its own `models`, else the same name; it serves its own
 model strings and prices (`model.fallback-unmapped` when it does not serve it, `model.fallback-no-price`,
-`model.unknown-model`) — checked at start and by `npx agboss check --models`. The call is recorded under
+`model.unknown-model`) — checked at start and by `npx agboss gate check --models`. The call is recorded under
 the provider that answered.
 
 **Fairness between tenants** (`balancing`, `QueueBalancingStrategy`) — who gets a free slot:
@@ -547,11 +551,10 @@ wait runs on the application's `Clock` — tests move it with `clock.advance(…
   Decisions API): exact. `ModelCost.fromPrices({ "<model>": { inputPerMillion: usd(…),
 outputPerMillion: usd(…), cacheReadPerMillion?: usd(…), cacheWritePerMillion?: usd(…) } })` — tokens × the table; a model it does
   not price is `model.no-price` at start. A call with neither fails: never silently free.
-- `reasoning` (`Reasoning.modelDecides()`, `.on({ effort: ReasoningEffort.High })`,
-  `.on({ budget: { tokens } })`, `.off()`) and `promptCaching` (`PromptCaching.on({ … })`,
-  `.off()`) are the provider's defaults (unset: reasoning `modelDecides()`, caching automatic where supported; a transport's off) and overridden by a
+- `reasoning` (`Reasoning.on({ budget: { tokens }, effort?: ReasoningEffort.High })`, `.off()`) and `promptCaching` (`PromptCaching.on({ … })`,
+  `.off()`) are the provider's defaults (unset: reasoning `off()`, caching automatic where supported; a transport's off) and overridden by a
   component (`reasoning`, `cache`).
-- At start and with `npx agboss check --models` every model setting is checked against what its
+- At start and with `npx agboss gate check --models` every model setting is checked against what its
   model supports — all problems at once (`model.unsupported-setting`, `model.unknown-model`; with
   `--models` also `model.no-matching-endpoint` for a pinned host or quantization no endpoint serves);
   nothing is substituted.

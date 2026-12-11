@@ -1,6 +1,6 @@
 {
   "name": "distributed-agent-recovery",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Distributed AI workflow recovery, saga compensation, and zombie worker lease fencing with AGBoss",
   "license": "Apache-2.0",
@@ -29,11 +29,11 @@
     "verify": "tsx src/scripts/demo.ts --verify-only"
   },
   "dependencies": {
-    "@agboss/core": "0.1.1",
+    "@agboss/core": "0.1.2",
     "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {
-    "@agboss/cli": "0.1.1",
+    "@agboss/cli": "0.1.2",
     "@eslint/js": "^9.22.0",
     "@stylistic/eslint-plugin": "^4.2.0",
     "@types/node": "^22.13.10",
