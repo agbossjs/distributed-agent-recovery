@@ -12,6 +12,7 @@ import { ModuleTaskDto } from "../dto/module-task.dto.js";
   name: "mark-module-failed-action",
   description:
     "Formats a terminal module failure record if a child module workflow encounters an unrecoverable error.",
+  effect: "read-only",
   input: {
     moduleTask: ModuleTaskDto,
   },

@@ -91,10 +91,13 @@ import { Action, ExecutionContext } from "@agboss/core";
 import type { ActionHandler, InputOf, OutputOf } from "@agboss/core";
 import { DeskAnswerDto } from "../dto/desk-answer.dto.js";
 import { DeskTicketDto } from "../dto/desk-ticket.dto.js";
+import { seconds } from "@agboss/core/units";
 
 @Action({
+  timeout: seconds(30),
   name: "open-ticket-action",
   description: "Opens a ticket for the answer",
+  effect: "at-least-once", reason: "a duplicate ticket is acceptable: the desk merges tickets with one subject",
   input: { answer: DeskAnswerDto },
   output: DeskTicketDto,
   deps: [ExecutionContext],
@@ -302,6 +305,7 @@ import { minutes } from "@agboss/core/units";
   description: "OpenRouter — every chat model of the application",
   driver: OpenRouterDriver({ apiKey: secret("OPENROUTER_API_KEY") }),
   timeout: minutes(2),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromResponse(),
 })
 export class OpenRouterModelProvider {}

@@ -2,7 +2,9 @@ import { ApplicationContext, Clock, Idempotency, Injectable } from "@agboss/core
 import { hours } from "@agboss/core/units";
 import { LedgerDatabaseRepository } from "../repositories/ledger-database.repository.js";
 import { LedgerEventRepository } from "../repositories/ledger-event.repository.js";
+import { ReleaseArtifactQueryRepository } from "../repositories/release-artifact-query.repository.js";
 import { ReleaseArtifactRepository } from "../repositories/release-artifact.repository.js";
+import { ReleaseCandidateQueryRepository } from "../repositories/release-candidate-query.repository.js";
 import { ReleaseCandidateRepository } from "../repositories/release-candidate.repository.js";
 import { ReleaseArtifactStoreService } from "./release-artifact-store.service.js";
 
@@ -20,13 +22,17 @@ export interface CompensationReceipt {
  * effect, from its receipt: removing a file twice is a no-op.
  */
 @Injectable({
+  effect: "writes-idempotent",
+  reason: "the compensation runs inside one Idempotency.runOnce under the step key",
   deps: [
     Clock,
     ApplicationContext,
     Idempotency,
     LedgerDatabaseRepository,
     ReleaseArtifactRepository,
+    ReleaseArtifactQueryRepository,
     ReleaseCandidateRepository,
+    ReleaseCandidateQueryRepository,
     LedgerEventRepository,
     ReleaseArtifactStoreService,
   ],
@@ -38,7 +44,9 @@ export class ReleaseCompensationService {
     private readonly idempotency: Idempotency,
     private readonly ledgerDatabase: LedgerDatabaseRepository,
     private readonly artifactRepository: ReleaseArtifactRepository,
+    private readonly artifactQuery: ReleaseArtifactQueryRepository,
     private readonly candidateRepository: ReleaseCandidateRepository,
+    private readonly candidateQuery: ReleaseCandidateQueryRepository,
     private readonly eventRepository: LedgerEventRepository,
     private readonly artifacts: ReleaseArtifactStoreService,
   ) {}
@@ -57,10 +65,10 @@ export class ReleaseCompensationService {
         const tx = this.ledgerDatabase.effectDb();
         const now = this.clock.now().getTime();
         const instanceId = this.applicationContext.instanceId;
-        const lockRow = await this.candidateRepository.findById(params.candidateLockId, tx);
+        const lockRow = await this.candidateQuery.findById(params.candidateLockId, tx);
         const failureDiagnostic =
           lockRow?.failureDiagnostic ?? "ABI mismatch detected in staged modules; requires --abi-compat=v2";
-        const active = await this.artifactRepository.findByAttemptAndStatuses(
+        const active = await this.artifactQuery.findByAttemptAndStatuses(
           { releaseId: params.releaseId, attemptNumber: params.attemptNumber, statuses: ["STAGED"], orderByCreatedDesc: true },
           tx,
         );
@@ -97,9 +105,12 @@ export class ReleaseCompensationService {
         };
       },
     });
-    for (const path of result.removedPaths) {
-      this.artifacts.removeArtifactFile(path);
-    }
+    // removing a file twice is a no-op, but it still holds the lease: fenced
+    await this.idempotency.fenced("remove-staged-artifacts", () => {
+      for (const path of result.removedPaths) {
+        this.artifacts.removeArtifactFile(path);
+      }
+    });
     return result;
   }
 }

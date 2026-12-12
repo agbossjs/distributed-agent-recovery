@@ -156,27 +156,49 @@ function checkMultiInstanceParticipation(all: readonly LedgerArtifactRow[]): Inv
   });
 }
 
-/** What the evidence timeline says about the stalled execution's leases, per instance. */
+/** What the evidence timeline says about the stalled execution's leases and its stage write. */
 interface StallEvidence {
+  /** Another instance took the stalled worker's lease over (the reclaim of the child). */
   readonly takeover: LedgerEventRow | undefined;
+  /** The fencing token the stalled worker held when it froze (or died): the stale one. */
+  readonly stalledToken: number | null;
   readonly refusedAtWrite: LedgerEventRow | undefined;
   readonly handedOver: LedgerEventRow | undefined;
-  readonly replacementWrite: LedgerEventRow | undefined;
+  /** Every stage write of the execution that ran (committed), by whoever held its lease then. */
+  readonly stageWrites: readonly LedgerEventRow[];
+  /** The ledger's own record of the staged artifact, written in the effect's transaction: once per commit. */
+  readonly stagedRecords: number;
+}
+
+/** The token the takeover moved the lease from (the observer's copy of the audit event). */
+function previousTokenOf(takeover: LedgerEventRow | undefined): number | null {
+  if (takeover === undefined) return null;
+  const details = JSON.parse(takeover.details) as { previousToken?: unknown };
+  return typeof details.previousToken === "number" ? details.previousToken : null;
 }
 
 function evidenceOf(snap: LedgerSnapshot, stall: WorkerStallRow): StallEvidence {
   const own = snap.events.filter((e) => e.executionId === stall.executionId);
   const byStalled = own.filter((e) => e.instanceId === stall.stalledInstanceId);
+  const takeover = own.find((e) => e.operation === "LEASE_TAKEOVER" && e.instanceId !== stall.stalledInstanceId);
+  const refusedAtWrite = byStalled.find((e) => e.operation === STAGE_EFFECT && e.outcome === "refused");
   return {
-    takeover: own.find((e) => e.operation === "LEASE_TAKEOVER" && e.instanceId !== stall.stalledInstanceId),
-    refusedAtWrite: byStalled.find((e) => e.operation === STAGE_EFFECT && e.outcome === "refused"),
+    takeover,
+    stalledToken: previousTokenOf(takeover) ?? refusedAtWrite?.fencingToken ?? null,
+    refusedAtWrite,
     handedOver: byStalled.find((e) => e.operation === "STEP_HANDED_OVER"),
-    replacementWrite: own.find(
-      (e) => e.operation === STAGE_EFFECT && e.outcome === "ran" && e.instanceId !== stall.stalledInstanceId,
-    ),
+    stageWrites: own.filter((e) => e.operation === STAGE_EFFECT && e.outcome === "ran"),
+    stagedRecords: own.filter((e) => e.operation === "STAGE_ARTIFACT" && e.outcome === "APPLIED").length,
   };
 }
 
+/**
+ * Invariants 7 and 8 are about fencing tokens, not about which process wrote: the stale write is one
+ * made under the token the stalled worker held, and the replacement is whoever holds a newer one. A
+ * block-thread zombie that wakes, is refused at its write and then claims the requeued child afresh
+ * (another worker had not claimed it yet: on SQLite a worker of another process claims at its sweep)
+ * writes under a new token of its own claim — a legitimate replacement, not a stale write.
+ */
 function checkZombieFencingAndTakeover(
   snap: LedgerSnapshot, promoted: readonly LedgerArtifactRow[],
 ): readonly [InvariantCheckResult, InvariantCheckResult] {
@@ -184,46 +206,53 @@ function checkZombieFencingAndTakeover(
   const evidence = stall === undefined ? undefined : evidenceOf(snap, stall);
   const hardCrash = stall?.mode === StallMode.CrashProcess;
   const rec = promoted.find((a) => a.logicalTaskId === stall?.logicalTaskId);
-  const replacementToken = evidence?.replacementWrite?.fencingToken ?? null;
+  const stalledToken = evidence?.stalledToken ?? null;
   const takeoverToken = evidence?.takeover?.fencingToken ?? null;
-  // the takeover event names whoever took the lease over (a child's own lease is first taken over by the
-  // instance that reclaims it, then claimed by the worker that runs it, at a higher token): the instance
-  // that resumed the task is the one whose fenced write ran under the replacement token
+  const writes = evidence?.stageWrites ?? [];
+  // the observer is at-least-once: a repeated copy of one write is the same (instance, token)
+  const distinctWrites = [...new Map(writes.map((w) => [`${w.instanceId}@${String(w.fencingToken)}`, w])).values()];
+  const replacementWrite = distinctWrites.length === 1 ? distinctWrites[0] : undefined;
+  const replacementToken = replacementWrite?.fencingToken ?? null;
+  const isNewer = (token: number | null): boolean => token !== null && stalledToken !== null && token > stalledToken;
 
   // a zombie that woke is refused at its protected write (layer 1: the fenced effect) or stopped by the
   // lease's own fence before it got there (layer 2: the hand-over); one that died never writes at all
   const zombieFenced = hardCrash
     ? evidence?.refusedAtWrite === undefined && evidence?.handedOver === undefined
     : evidence?.refusedAtWrite !== undefined || evidence?.handedOver !== undefined;
-  const staleWriteCommitted = stall !== undefined && promoted.some(
-    (a) => a.logicalTaskId === stall.logicalTaskId && a.committedByInstanceId === stall.stalledInstanceId,
-  );
-  const inv7Ok = stall !== undefined && evidence?.takeover !== undefined && zombieFenced && !staleWriteCommitted &&
-    (takeoverToken ?? 0) >= 2;
+  const staleWriteCommitted = stall !== undefined && writes.some((w) => !isNewer(w.fencingToken));
+  const committedOnce = replacementWrite !== undefined && evidence?.stagedRecords === 1;
+  const inv7Ok = stall !== undefined && evidence?.takeover !== undefined && isNewer(takeoverToken) &&
+    zombieFenced && !staleWriteCommitted;
   const inv8Ok = stall !== undefined && rec !== undefined && evidence?.takeover !== undefined &&
     rec.executionId === stall.executionId && rec.preparedByInstanceId === stall.stalledInstanceId &&
-    rec.committedByInstanceId !== rec.preparedByInstanceId &&
-    evidence.replacementWrite !== undefined && rec.committedByInstanceId === evidence.replacementWrite.instanceId &&
-    (replacementToken ?? 0) >= 2;
+    committedOnce && replacementWrite !== undefined && rec.committedByInstanceId === replacementWrite.instanceId &&
+    isNewer(replacementToken) && (replacementToken ?? 0) >= (takeoverToken ?? Number.POSITIVE_INFINITY);
 
   return [
-    check(7, "INV-7-ZOMBIE-WORKER-FENCED", "Zombie worker fenced: its lease was taken over at a higher fencing token and its stale write never committed", inv7Ok, {
+    check(7, "INV-7-ZOMBIE-WORKER-FENCED", "Zombie worker fenced: its lease was taken over at a higher fencing token and no write under its stale token committed", inv7Ok, {
       stallMode: stall?.mode ?? null,
       stalledInstanceId: stall?.stalledInstanceId ?? null,
       executionId: stall?.executionId ?? null,
+      stalledFencingToken: stalledToken,
       takeoverFencingToken: takeoverToken,
+      takeoverInstanceId: evidence?.takeover?.instanceId ?? null,
       layer1RefusedAtFencedWrite: evidence?.refusedAtWrite !== undefined,
       layer1ObservedToken: evidence?.refusedAtWrite === undefined ? null : evidence.refusedAtWrite.details,
       layer2StepHandedOver: evidence?.handedOver?.outcome ?? null,
       staleWriteCommitted,
     }),
-    check(8, "INV-8-ORIGINAL-LOGICAL-TASK-COMPLETED-AFTER-TAKEOVER", "Original child execution resumed from its checkpoint on the replacement worker and committed once", inv8Ok, {
+    check(8, "INV-8-ORIGINAL-LOGICAL-TASK-COMPLETED-AFTER-TAKEOVER", "Original child execution resumed from its checkpoint under a newer fencing token and committed once", inv8Ok, {
       logicalTaskId: stall?.logicalTaskId ?? null,
       preservedExecutionId: rec?.executionId ?? null,
       preparedBy: rec?.preparedByInstanceId ?? null,
       takenOverBy: rec?.committedByInstanceId ?? null,
       replacementFencingToken: replacementToken,
-      replacementWriterMatchesCommitter: evidence?.replacementWrite?.instanceId === rec?.committedByInstanceId,
+      stageWritesCommitted: distinctWrites.length,
+      stagedRecords: evidence?.stagedRecords ?? 0,
+      replacementWriterMatchesCommitter: replacementWrite?.instanceId === rec?.committedByInstanceId,
+      // informational: a woken block-thread zombie may claim the requeued child afresh before another worker's sweep
+      replacementIsStalledProcess: rec !== undefined && rec.committedByInstanceId === stall?.stalledInstanceId,
     }),
   ];
 }

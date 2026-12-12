@@ -2,6 +2,7 @@ import { ApplicationContext, Clock, Idempotency, Injectable } from "@agboss/core
 import { hours } from "@agboss/core/units";
 import { LedgerDatabaseRepository } from "../repositories/ledger-database.repository.js";
 import { LedgerEventRepository } from "../repositories/ledger-event.repository.js";
+import { ReleaseArtifactQueryRepository } from "../repositories/release-artifact-query.repository.js";
 import { ReleaseArtifactRepository } from "../repositories/release-artifact.repository.js";
 import { ReleaseCandidateRepository } from "../repositories/release-candidate.repository.js";
 import { ReleaseArtifactStoreService } from "./release-artifact-store.service.js";
@@ -23,12 +24,15 @@ export interface PromotedCandidate {
 
 /** The release candidate's own writes — lock, smoke-gate verdict, promotion — each a fenced effect. */
 @Injectable({
+  effect: "writes-idempotent",
+  reason: "every write — lock, smoke-gate verdict, promotion — runs inside Idempotency.runOnce under the step key",
   deps: [
     Clock,
     ApplicationContext,
     Idempotency,
     LedgerDatabaseRepository,
     ReleaseArtifactRepository,
+    ReleaseArtifactQueryRepository,
     ReleaseCandidateRepository,
     LedgerEventRepository,
     ReleaseArtifactStoreService,
@@ -41,6 +45,7 @@ export class ReleaseCandidateService {
     private readonly idempotency: Idempotency,
     private readonly ledgerDatabase: LedgerDatabaseRepository,
     private readonly artifactRepository: ReleaseArtifactRepository,
+    private readonly artifactQuery: ReleaseArtifactQueryRepository,
     private readonly candidateRepository: ReleaseCandidateRepository,
     private readonly eventRepository: LedgerEventRepository,
     private readonly artifacts: ReleaseArtifactStoreService,
@@ -60,7 +65,7 @@ export class ReleaseCandidateService {
       execute: async (): Promise<LockedCandidate> => {
         const tx = this.ledgerDatabase.effectDb();
         const now = this.clock.now().getTime();
-        const staged = await this.artifactRepository.findByAttemptAndStatuses(
+        const staged = await this.artifactQuery.findByAttemptAndStatuses(
           { releaseId: params.releaseId, attemptNumber: params.attemptNumber, statuses: ["STAGED"] },
           tx,
         );
@@ -121,7 +126,7 @@ export class ReleaseCandidateService {
       execute: async (): Promise<PromotedCandidate> => {
         const tx = this.ledgerDatabase.effectDb();
         const now = this.clock.now().getTime();
-        const active = await this.artifactRepository.findByAttemptAndStatuses(
+        const active = await this.artifactQuery.findByAttemptAndStatuses(
           { releaseId: params.releaseId, attemptNumber: params.attemptNumber, statuses: ["STAGED", "PROMOTED"] },
           tx,
         );
@@ -152,18 +157,21 @@ export class ReleaseCandidateService {
     params: { readonly releaseId: string; readonly version: string; readonly attemptNumber: number },
     promoted: PromotedCandidate,
   ): Promise<void> {
-    const active = await this.artifactRepository.findByAttemptAndStatuses({
+    const active = await this.artifactQuery.findByAttemptAndStatuses({
       releaseId: params.releaseId,
       attemptNumber: params.attemptNumber,
       statuses: ["PROMOTED"],
     });
-    this.artifacts.writePromotedManifests({
-      releaseId: params.releaseId,
-      version: params.version,
-      attemptNumber: params.attemptNumber,
-      promotedByInstanceId: this.applicationContext.instanceId,
-      artifacts: active,
-      promotedAtMs: promoted.promotedAtMs,
+    // a naturally idempotent write (the same bytes for a replay) still holds the lease: fenced
+    await this.idempotency.fenced("write-promoted-manifests", () => {
+      this.artifacts.writePromotedManifests({
+        releaseId: params.releaseId,
+        version: params.version,
+        attemptNumber: params.attemptNumber,
+        promotedByInstanceId: this.applicationContext.instanceId,
+        artifacts: active,
+        promotedAtMs: promoted.promotedAtMs,
+      });
     });
   }
 

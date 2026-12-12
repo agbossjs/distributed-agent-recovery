@@ -60,6 +60,8 @@ interface StagedReceipt {
  * its own. Files are written after the effect from its receipt, the same content for a replay.
  */
 @Injectable({
+  effect: "writes-idempotent",
+  reason: "every module write runs inside Idempotency.runOnce under the step key",
   deps: [
     Clock,
     ApplicationContext,
@@ -174,12 +176,15 @@ export class ReleaseLedgerService {
       },
     });
     const receipt = outcome.result;
-    this.artifacts.writeStagedArtifact({
-      ...params,
-      artifactId: receipt.artifactId,
-      committedByInstanceId: receipt.committedByInstanceId,
-      fencingToken: outcome.token,
-      stagedAtMs: receipt.stagedAtMs,
+    // a naturally idempotent write (the same bytes for a replay) still holds the lease: fenced
+    await this.idempotency.fenced("write-staged-artifact", () => {
+      this.artifacts.writeStagedArtifact({
+        ...params,
+        artifactId: receipt.artifactId,
+        committedByInstanceId: receipt.committedByInstanceId,
+        fencingToken: outcome.token,
+        stagedAtMs: receipt.stagedAtMs,
+      });
     });
     return {
       artifactId: receipt.artifactId,

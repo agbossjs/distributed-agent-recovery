@@ -4,7 +4,7 @@ import { ledgerEventsTable, modulePreparationsTable, type NewLedgerEventRow } fr
 import { LedgerDatabaseRepository, type LedgerDb } from "./ledger-database.repository.js";
 
 /** The ledger's evidence timeline: the steps' own events and the lease events the observer mirrors. */
-@Injectable({ deps: [LedgerDatabaseRepository] })
+@Injectable({ effect: "writes-db", deps: [LedgerDatabaseRepository] })
 export class LedgerEventRepository {
   constructor(private readonly database: LedgerDatabaseRepository) {}
 

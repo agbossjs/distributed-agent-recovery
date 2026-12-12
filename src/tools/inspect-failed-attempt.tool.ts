@@ -8,6 +8,7 @@ import { ReleaseInspectionService } from "../services/release-inspection.service
   name: "inspect-failed-attempt-tool",
   description:
     "Inspects the shared SQLite release ledger for a failed release attempt to verify that all staged artifacts were compensated and retrieve the exact failure diagnostic.",
+  effect: "read-only",
   input: FailedAttemptQueryDto,
   output: FailedAttemptInspectionDto,
   timeout: seconds(5),

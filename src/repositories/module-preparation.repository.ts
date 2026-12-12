@@ -3,7 +3,7 @@ import { modulePreparationsTable, type ModulePreparationRow } from "../schemas/r
 import { LedgerDatabaseRepository, type LedgerDb } from "./ledger-database.repository.js";
 
 /** What step 1 of a module task prepared, once per module task execution. */
-@Injectable({ deps: [LedgerDatabaseRepository] })
+@Injectable({ effect: "writes-db", deps: [LedgerDatabaseRepository] })
 export class ModulePreparationRepository {
   constructor(private readonly database: LedgerDatabaseRepository) {}
 

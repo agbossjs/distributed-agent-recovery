@@ -17,6 +17,7 @@ import { CompensateReleaseCandidateAction } from "./compensate-release-candidate
   name: "lock-release-candidate-action",
   description:
     "Locks the staged module artifacts as a transactional release candidate in the shared SQLite ledger, registered with CompensateReleaseCandidateAction for saga rollback.",
+  effect: "idempotent",
   input: {
     releaseRequest: ReleaseRequestDto,
     moduleOutcomes: listOf(StagedModuleArtifactDto, ModuleFailedDto),

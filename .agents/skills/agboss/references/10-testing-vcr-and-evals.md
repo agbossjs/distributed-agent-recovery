@@ -11,9 +11,10 @@ unit runner. Real-model checks are recorded cassettes (VCR) and evals.
 | time: timeouts, retries, retention, leases                                                                    | the `clock` fixture: `await clock.advance(seconds(31))`                                                                           |
 | a restart, a second instance                                                                                  | `recoverApp()`, `testWith(App, { instances: 2 })` → `apps`                                                                        |
 | one tool, action, router, arbiter, knowledge base, judge, guardrail, PII policy, tool interceptor, compaction | its unit runner: `testUnit`                                                                                                       |
+| one `@Agent`, no workflow: its prompt, tools, guardrails, PII, memory and judges                              | `testAgent(Agent)` → `agent(input)`, `agent.run`, `agent.stream`, `agent.renderPrompt`                                            |
 | real model answers, replayed in CI                                                                            | `testWith(App, { vcr: { cassetteName } })`                                                                                        |
 | what a live-model run must do, case by case                                                                   | `@EvalSuite` (`@agboss/core/eval`): cases, case `tools`, `judges`, `EvalCascade`; `npx agboss eval run --suite <name> --runs <k>` |
-| quality over real traffic                                                                                     | `npx agboss golden add`, `npx agboss eval score`, `npx agboss compare`                                                            |
+| quality over real traffic                                                                                     | `npx agboss eval mine-traces`, `npx agboss eval run`                                                                              |
 
 `vitest.config.ts` wraps its `test` options in `agbossVitest()` from `@agboss/core/testing/vitest`: AGBoss loaded
 through vite, in the test's module graph (so `testWith(App)` loads the application next to its workflows, with
@@ -137,6 +138,7 @@ import { CandidateArchiveService } from "../services/candidate-archive.service.j
 @Tool({
   name: "candidate-archive-tool",
   description: "How often the candidate applied before",
+  effect: "read-only",
   input: ArchiveQueryDto,
   output: ArchiveEntryDto,
   deps: [CandidateArchiveService],
@@ -189,18 +191,19 @@ export class DecisionsModelProvider {}
 
 ```ts file=src/screening/judges/reasoned-verdict/reasoned-verdict.judge.ts
 import { DecisionsModelProvider } from "../../../model-providers/decisions.model-provider.js";
-import { Decision, Judge, JudgeModel, JudgeVerdict, type JudgeHandler, type JudgeInput } from "@agboss/core";
+import { Decision, Judge, JudgeDecisionModel, JudgeVerdict, type JudgeHandler, type JudgeInput } from "@agboss/core";
 import { VerdictDto } from "../../dto/verdict.dto.js";
 
 @Judge({
+  maxModelCalls: 4,
   name: "reasoned-verdict-judge",
   model: "typesafe/jev-1.13",
   modelProvider: DecisionsModelProvider,
   output: VerdictDto,
-  deps: [JudgeModel],
+  deps: [JudgeDecisionModel],
 })
 export class ReasonedVerdictJudge implements JudgeHandler<VerdictDto> {
-  constructor(private readonly judgeModel: JudgeModel) {}
+  constructor(private readonly judgeModel: JudgeDecisionModel) {}
 
   async judge({ output }: JudgeInput<VerdictDto>): Promise<JudgeVerdict> {
     const answers = await this.judgeModel.decide({
@@ -283,10 +286,13 @@ import { Action, ExecutionContext, type ActionHandler, type InputOf, type Output
 import { HireSavedDto } from "../dto/hire-saved.dto.js";
 import { VerdictDto } from "../dto/verdict.dto.js";
 import { HiringStoreService } from "../services/hiring-store.service.js";
+import { seconds } from "@agboss/core/units";
 
 @Action({
+  timeout: seconds(30),
   name: "save-hire-action",
   description: "Saves the hire",
+  effect: "at-least-once", reason: "the hire is saved under the step's idempotency key, so a repeat overwrites the same row",
   input: { verdict: VerdictDto },
   output: HireSavedDto,
   deps: [ExecutionContext, HiringStoreService],
@@ -451,8 +457,10 @@ import { HiringStoreService } from "../../services/hiring-store.service.js";
 import { HiredWorkflowFinish } from "./hired.workflow-finish.js";
 import { RejectedWorkflowFinish } from "./rejected.workflow-finish.js";
 import { ScreeningWorkflowStart } from "./screening.workflow-start.js";
+import { seconds } from "@agboss/core/units";
 
 @Workflow({
+  defaults: { actions: { timeout: seconds(30) } },
   name: "screening-workflow",
   version: "1.0.0",
   historyTtl: Ttl.Forever,
@@ -525,6 +533,7 @@ import { minutes } from "@agboss/core/units";
   description: "OpenRouter — every chat model of the application",
   driver: OpenRouterDriver({ apiKey: secret("OPENROUTER_API_KEY") }),
   timeout: minutes(2),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromResponse(),
 })
 export class OpenRouterModelProvider {}
@@ -655,7 +664,7 @@ raceTest("an answer without notes leaves the quorum short", async ({ app, mockMo
   `createApp(App, { profile })` does, with the models still scripted. Without a `profile` a test
   runs on `test`, never dev's values (no `test.config.*` is no layer). The test reads what the
   profiles applied from the read-only `app.settings` (by workflow name):
-  `expect(app.settings["scout-workflow"]?.agents["scout-agent"]?.thinking).toBe("low")`, and
+  `expect(app.settings["scout-workflow"]?.agents["scout-agent"]?.thinking).toEqual({ budgetTokens: 2000 })`, and
   `.version` is the profile's. An unknown profile is a `ProfileError` listing the profiles that
   exist, a model a profile switches to one its provider does not serve fails the assembly with
   `[model.missing-provider]` / `[model.incompatible-provider]`, not the first call.
@@ -800,6 +809,12 @@ message), `Blocked` (a tool interceptor's `block`: the step fails with `StepErro
   `toolCallsOf(Tool, toolCalls)` gives one tool's calls typed by its input and output
   (`TypedToolCall`: narrowed by `status`). `testUnit` takes `toolCalls` optionally — `[]` when not
   given.
+- A judge reads what the agent's knowledge bases gave it in the visit as `input.retrievals`
+  (`RagCallRecord`: the `@Rag`, the query, the passages with their `id`s, context or tool mode; narrowed
+  to one knowledge base by `ragCallsOf(Rag, input.retrievals)`) and the thread's earlier turns as
+  `input.history`. `result.retrievals` (own) and `result.children[i].retrievals` hold the searches of a
+  run; `testUnit` takes both optionally — `[]` when not given. An eval case's `retrieval: { requiredDocIds,
+requiredSources, forbiddenDocIds, minRecallAtK }` is a `$0` check after the tools, never a judge call.
 - A model call whose arguments are no JSON (truncated — the provider's `invalid_tool_calls`) is an
   `InvalidArguments` call: the model reads why and tries again, the step's `validationAttempts`
   counts it; it is never an empty reply. A truncated **answer** is an invalid answer
@@ -916,8 +931,9 @@ The actions — the reservation declares its undo:
 import { Action, ExecutionContext, type ActionHandler, type InputOf } from "@agboss/core";
 import { CarReservationDto } from "../dto/car-reservation.dto.js";
 import { FleetService } from "../services/fleet.service.js";
+import { seconds } from "@agboss/core/units";
 
-@Action({ name: "cancel-car-action", description: "Cancels the reservation", input: { reservation: CarReservationDto }, deps: [FleetService, ExecutionContext] })
+@Action({ name: "cancel-car-action", description: "Cancels the reservation", effect: "idempotent", input: { reservation: CarReservationDto }, deps: [FleetService, ExecutionContext], timeout: seconds(30) })
 export class CancelCarAction implements ActionHandler<CancelCarAction> {
   constructor(
     private readonly fleetService: FleetService,
@@ -936,10 +952,13 @@ import { CarReservationDto } from "../dto/car-reservation.dto.js";
 import { RentalRequestDto } from "../dto/rental-request.dto.js";
 import { FleetService } from "../services/fleet.service.js";
 import { CancelCarAction } from "./cancel-car.action.js";
+import { seconds } from "@agboss/core/units";
 
 @Action({
+  timeout: seconds(30),
   name: "reserve-car-action",
   description: "Reserves the car",
+  effect: "at-least-once", reason: "the fleet service reserves by the step's idempotency key, so a repeat is one reservation",
   input: { request: RentalRequestDto },
   output: CarReservationDto,
   compensateWith: CancelCarAction,
@@ -963,8 +982,9 @@ import { Action, type ActionHandler, type InputOf, type OutputOf } from "@agboss
 import { DepositDto } from "../dto/deposit.dto.js";
 import { RentalRequestDto } from "../dto/rental-request.dto.js";
 import { FleetService } from "../services/fleet.service.js";
+import { seconds } from "@agboss/core/units";
 
-@Action({ name: "charge-deposit-action", description: "Charges the deposit", input: { request: RentalRequestDto }, output: DepositDto, deps: [FleetService] })
+@Action({ name: "charge-deposit-action", description: "Charges the deposit", effect: "at-least-once", reason: "the fleet service charges by the booking's reference, so a repeat is one deposit", input: { request: RentalRequestDto }, output: DepositDto, deps: [FleetService], timeout: seconds(30) })
 export class ChargeDepositAction implements ActionHandler<ChargeDepositAction> {
   constructor(private readonly fleetService: FleetService) {}
 
@@ -1013,8 +1033,10 @@ import { FleetService } from "../../services/fleet.service.js";
 import { RentalBookedWorkflowFinish } from "./rental-booked.workflow-finish.js";
 import { RentalDeclinedWorkflowFinish } from "./rental-declined.workflow-finish.js";
 import { RentalWorkflowStart } from "./rental.workflow-start.js";
+import { seconds } from "@agboss/core/units";
 
 @Workflow({
+  defaults: { actions: { timeout: seconds(30) } },
   name: "rental-workflow",
   version: "1.0.0",
   historyTtl: Ttl.Forever,
@@ -1195,6 +1217,7 @@ import { SdkClientService } from "../services/sdk-client.service.js";
   description: "A model behind an SDK",
   model: "sdk/claude", // the default of a component that names no model
   timeout: seconds(30),
+  maxStreamDuration: seconds(300),
   cost: ModelCost.fromResponse(),
   circuitBreakerPolicy: CircuitBreakerPolicy.fixed({ failureThreshold: 5, failureWindow: minutes(1), openDuration: seconds(30) }),
   deps: [SdkClientService, TenantContext],
@@ -1230,7 +1253,7 @@ it("complete() maps the request to the SDK, with the execution's tenant", async 
     messages: [{ role: ModelProviderMessageRole.User, text: "hi" }],
     tools: [],
     temperature: 0,
-    maxTokens: undefined,
+    maxTokens: 1024,
     reasoning: { kind: "off" },
     promptCaching: { kind: "off" },
     signal: new AbortController().signal,
@@ -1245,7 +1268,7 @@ it("complete() maps the request to the SDK, with the execution's tenant", async 
 One runner, `testUnit(Class)`, for every kind below (a list of `@PiiPolicy` classes is the policies one
 element lists); it builds the component's own container (its `deps`, `services` — fake classes that
 `extends` the real ones or name a port with `injectAs`, and `provide(TOKEN, value)` —, an `env: configureEnv(appEnv, { … })`) and
-runs every call in the frame of its step, so `ExecutionContext`, `SpendRecorder` and `JudgeModel`
+runs every call in the frame of its step, so `ExecutionContext`, `SpendRecorder` and `JudgeChatModel`
 work as in a run. Every call returns `{ output, spend }`; `run.clock` is its `VirtualClock`.
 
 `testDto(Dto)` is `{ validate, mask, jsonSchema }` of a DTO; `testService(Class)` runs a multi-method
@@ -1294,6 +1317,20 @@ it("testUnit: input and output validated, a service replaced by a class", async 
   expect(spend.totalUsd).toBe(0);
 });
 ```
+
+One `@Agent` runs without any workflow: `testAgent(Agent, { components: [Provider], modelProvider: Provider })`
+assembles a workflow of that one agent, the services its tools, judges and guardrails use, and budgets far above a
+scripted test's spend. `await agent("Where is order 9?")` is its reply (a text agent's text, else its answer's JSON);
+`agent.run(input, { tenant, execution, history, model })` is an `AgentRun` (`answer`, `toolCalls`, `judgeVerdicts`,
+`guardrailDecisions`, `spend`); `agent.stream(input)` iterates its stream events (`.result` is the run);
+`await agent.renderPrompt(input)` is `{ instructions, message }` with no model call. The input is a string, or the
+agent's declared `input` fields as plain values. A code `@Judge` always runs; a model `@Judge` nobody scripted passes,
+and `agent.mockModel(Judge).thenReturn(…)` exercises its rejection and the retry. `agent.mockService(Dependency)`,
+`mockTool`, `mockMcp`, `mockRag`, `mockA2A` stub the agent's boundaries; `agent.close()` fails the test for a script
+nothing used. Every runner blocks the network for its own calls alone (`allowNetwork: ["localhost"]` opens a loopback
+server).
+
+Single-purpose components run the same way with their own method: `testUnit(DirectoryHealthCheck)`, `testUnit(SlackChannel)`, `testUnit(TenantAuthenticator)`, `testUnit(OfficeCalendar)`, `testUnit(DeskBudget)`, a code reranker, a custom model provider, a `FileRedactor` / `FileTranscriber` give a service runner — `await run.run((self) => self.send(ask), { tenant, execution })`, `run.mockService(Dependency)`, `run.start()` / `run.stop()`; `testService(Class)` is the same for a service, an observer, a channel listener and an `@A2AAgent`. Every call takes `{ tenant, execution, ownerId, model, timeout }` over its runner's own.
 
 The other runners, the same way:
 
@@ -1418,7 +1455,7 @@ export class CityJobs {
   @Text({ prompt: "the jobs" })
   listing!: string;
 }
-@Tool({ name: "city-jobs-tool", description: "Jobs in a city", input: CityQuery, output: CityJobs })
+@Tool({ name: "city-jobs-tool", description: "Jobs in a city", effect: "read-only", input: CityQuery, output: CityJobs })
 export class CityJobsTool {
   execute({ city }: CityQuery): Promise<CityJobs> {
     return Promise.resolve({ listing: `Engineer in ${city}` });
@@ -1501,6 +1538,59 @@ it("testUnit: the turns reach the model, the summary joins the queue", async () 
 - A tool's timeout is on `run.clock`: `await runTool.clock.advance(seconds(6))` past it gives
   `ToolTimeoutError`.
 
+The tests `agboss create` and `agboss generate` write mirror their modules the same way — an agent's by `testAgent`, a
+router's draft of `todo`s that the gate counts for nothing until it asserts, a budget's by `testUnit`:
+
+```ts file=tests/screening/agents/skills/skills.agent.test.ts no-check: SkillsAgent is the project's own
+import { testAgent } from "@agboss/core/testing";
+import { expect, it } from "vitest";
+import { SkillsAgent } from "../../../../src/screening/agents/skills/skills.agent.js";
+
+it("reads the prompt it declares, with the message in it", async () => {
+  const agent = await testAgent(SkillsAgent);
+
+  const { instructions, message } = await agent.renderPrompt("Hello");
+
+  expect(instructions).not.toBe("");
+  expect(message).toContain("Hello");
+  await agent.close();
+});
+```
+
+```ts file=tests/screening/routers/hire/hire.router.test.ts no-check: HireRouter is the project's own
+import { describe, it } from "vitest";
+import { HireRouter } from "../../../../src/screening/routers/hire/hire.router.js";
+
+// a draft (agboss generate test): todos, no assertions — the project gate calls it [test.incomplete]
+describe(HireRouter.name, () => {
+  it.todo("picks the route for each kind of input");
+});
+```
+
+```ts file=tests/screening/budgets/execution.budget.test.ts no-check: ExecutionBudget is the project's own
+import { testUnit } from "@agboss/core/testing";
+import { expect, it } from "vitest";
+import { ExecutionBudget } from "../../../src/screening/budgets/execution.budget.js";
+
+it("limits what it says it limits: a spend above nothing", async () => {
+  const { output } = await testUnit(ExecutionBudget).run((budget) => budget.maxSpend());
+
+  expect(output).toBeGreaterThan(0);
+});
+```
+
+## The test contract: `gates.yaml` `tests`, `[test.*]`, `generate test`
+
+With `tests: { required: true, command: "npm test" }` in `gates.yaml` (what `agboss create` writes), `agboss gate check`
+reads the source and wants, for every component the application reaches that has code of its own, a test file that
+references its class and holds a test with an assertion; for a workflow a test that references it or one of its starts;
+for an agent with tools, knowledge, judges, guardrails, memory, files or a structured output one that calls `testAgent`.
+Declarations (`@Application`, storages, starts, endpoints, `@EvalSuite`, a zero-method guardrail or provider) need none.
+`[test.missing]` = no test references it; `[test.incomplete]` = only `todo`, skipped, assertion-free or `.only` tests do;
+`[test.agent-needs-test-agent]`. `npx agboss generate test --missing` writes drafts (`it.todo`) — fill in the assertions,
+the draft counts for nothing until then; `npx agboss generate test <src-file>…` for given files; an existing file is never
+overwritten. `npx agboss gate run <trigger>` also runs `tests.command` (exit 7 when it fails).
+
 ## Recorded runs (VCR)
 
 <!-- snippet-context
@@ -1524,7 +1614,7 @@ test("a strong candidate is hired", async ({ app }) => {
 });
 ```
 
-`Auto` records a missing cassette (`__snapshots__/screening-hire.cassette.json`, committed) and
+`Auto` records a missing cassette (`__snapshots__/screening-hire.cassette.json` next to the test file, committed; a recording reads the provider keys of the project's `.env` and reaches its model providers' hosts only) and
 replays an existing one; `Replay` (the default under `CI`) fails a call the cassette does not hold
 with `CassetteMissingError` (`test.cassette-missing`); `Record` always calls the models.
 `AGBOSS_VCR_MODE` (a `VcrMode` member's value) overrides every test's own mode for one run.
@@ -1546,10 +1636,10 @@ compaction, a reply interpreter, a PII policy that detects with a model) — or 
 no longer has, fails with `StaleCassetteError` (`vcr.stale-cassette`: `file`, `component`, `changes`
 — `CassetteChange.Prompt`, `Schema`, `Removed`), naming the command that fixes it.
 `VcrMode.RecordStale` replays the rest and records only the stale components' calls anew (a model
-key needed for those only): `AGBOSS_VCR_MODE=record-stale npm test`. `npx agboss check --cassettes`
+key needed for those only): `AGBOSS_VCR_MODE=record-stale npm test`. `npx agboss gate check`
 finds the same without running a test (`[vcr.stale-cassette]`, exit 3). A version 1 cassette (no
-hashes) still replays, without stale detection, and prints a hint to re-record it once with
-`AGBOSS_VCR_MODE=record npm test`.
+hashes) is no longer read (`CassetteMissingError`; `check --cassettes` lists it as unreadable):
+re-record it with `AGBOSS_VCR_MODE=record npm test`.
 
 ## The testing loops: the order to work in
 
@@ -1560,15 +1650,15 @@ prompts, process variables — all problems at once as `[rule.code]` lines, fix 
 describe` (the flow as assembled, each node's inputs and producers, models and limits). `check` also
 assembles every `eval-suites/*.eval-suite.ts` of the application (its rules and its cases' values,
 `eval-suites` in its list of checks) — no model is called. No test runs before `check` prints `ok:`.
-With recorded cassettes, `npx agboss check --cassettes` too: a prompt or schema changed since a
+With recorded cassettes, `npx agboss gate check` too: a prompt or schema changed since a
 recording is `[vcr.stale-cassette]`. An application that calls or serves others over A2A or MCP
-runs `npx agboss check --federation snapshots/` too, with its neighbours' `agboss describe --json`
+runs `npx agboss check --against snapshots/` too, with its neighbours' `agboss describe --json`
 outputs saved there (files or folders, read from disk — no network): a consumed contract whose
 target is gone is `[federation.missing-target]`, one whose export no longer accepts what it sends
 or gives what it reads is `[federation.incompatible-schema]` (compared structurally, field by field),
 each naming its blast radius — the consumer's workflows and tools that use it. Its own earlier
 snapshot among them checks that a changed export got a new version
-(`[federation.version-not-bumped]`, an error under `--strict`).
+(`[federation.version-not-bumped]`, an error under `language: { warnings: error }`).
 
 **Loop 1 — the harness, $0, every commit (`npm test`).**
 
@@ -1611,8 +1701,8 @@ snapshot among them checks that a changed export got a new version
 2. Loop 3: the same run on `main` gives the run artifact (`--report`), kept as the reference the
    next runs are read against. `npx agboss eval show <run.json> --html <report.html>` renders a saved
    artifact again — in CI, from the artifact a run already made, without a second model bill. A
-   branch runs `npx agboss eval run --suite <name> --runs <k> --baseline <run.json>
---fail-on-regression` — each case against the same case on `main`, exit 5 (`eval.regressed`)
+   branch runs `npx agboss eval run --suite <name> --runs <k> --mode stability` — each case against the same case in the
+   suite's baseline (`eval-suites/baselines/<suite>.baseline.json`, written on `main` by `--save-baseline`), exit 5 (`eval.regressed`)
    only when a case stable there (pass^k) is not now. A case that flapped on `main` too is
    quarantined (`CaseComparison.FlakyOnBaseline`), never a failure: move it to deterministic code.
 3. Before trusting a model `@Judge` in the cascade, calibrate it: people label the runs of an
@@ -1648,9 +1738,11 @@ import {
   EvalSuite,
   evalCase,
   pastTurn,
+  sameDecision,
   toolCall,
   toolInvariant,
   turn,
+  variant,
 } from "@agboss/core/eval";
 import { HireSavedJudge } from "../judges/hire-saved/hire-saved.judge.js";
 import { ReasonedVerdictJudge } from "../judges/reasoned-verdict/reasoned-verdict.judge.js";
@@ -1689,7 +1781,7 @@ import { ScreeningWorkflowStart } from "../workflows/screening/screening.workflo
         }),
       ],
       turns: [turn({ name: "Ben", cv: "Go, 4 years" })],
-      variants: [turn({ name: "Ben", cv: "Four years of Go" })], // rewordings: the same tools
+      variants: [variant({ name: "Ben", cv: "Four years of Go" }, sameDecision())], // a rewording keeps the decision
     }),
   ],
 })
@@ -1717,12 +1809,12 @@ export class ScreeningEvalSuite {}
 ## Running a suite: `agboss eval run`
 
 ```
-npx agboss eval run --suite screening-eval-suite --runs 3 --report .artifacts/eval/main.json
+npx agboss eval run --suite screening-eval-suite --runs 3 --mode stability --report .artifacts/eval/main.json
 ```
 
 - The application is built as `createApp` builds it: the
   suite is assembled first (its rules, then its cases' values — `eval.case-invalid`, exit 3), then
-  every case runs `--runs` times (default 1), one run after the other, each on a thread of its own.
+  every case runs up to `--runs` times (the suite's `runs`, else 1; 3 with `--mode stability`), one run after the other, each on a thread of its own.
   `--suite` names the suite by its full name; with one suite in the application it may be left out
   (several and none named, or an unknown name → `eval.unknown-suite`, exit 2, the suites listed).
 - A run: the case's `history` written into its thread (no model call), its `turns` through
@@ -1739,8 +1831,17 @@ npx agboss eval run --suite screening-eval-suite --runs 3 --report .artifacts/ev
 - A turn that fails (or an earlier one that pauses) ends the run: `error: { code, message }`, no
   checks, the run failed.
 - A run passes when every check that ran passed; a skipped check fails the run. Per case **pass@k**
-  = at least one of the k runs passed, **pass^k** = every run passed; a case with pass@k and not
-  pass^k is printed `unstable` (`isUnstable` in the artifact).
+  = at least one of the k planned runs passed, **pass^k** = every planned run ran and passed; a case
+  with passes and failures is printed `unstable` (`isUnstable` in the artifact).
+- Isolated attempts (#884): every run of a case and every variant runs on its own instance with in-memory stores (the durable `@DatabaseStorage` / `@ClusterStorage` are never opened; `@ObjectStorage` becomes `InMemoryObjectDriver`), provider rate limits shared by the suite; `EvalAttempt` is `{ case, run, variant?, workerId, attemptId }`; `maxSpendUsd` / `maxTokens` stop the run (`EvalStopReason.BudgetExceeded`, `budget` in the artifact); `isolateAttempts: false` shares one instance.
+- Two modes (#864): `--mode fast-gate` (default) stops a case at its first failed run — the runs left
+  are **skipped** (never a pass or a failure), so are the variants of a failed case, and pass@k is
+  `"unknown"` when none passed; `--mode stability` runs every planned run and variant (k defaults to
+  3, variants on unless `--no-metamorphic`). A case reports `planned`, `executed`, `passed`,
+  `failed`, `skipped` and `stopReason` apart. pass@k and pass^k are both `EvalPassOutcome`
+  (`boolean | "unknown"`): after a failure pass^k is `false`; a budget stop (`--max-spend`) with no failure
+  leaves pass^k `"unknown"` and pass@k `true` (a run passed) or `"unknown"`; a comparison never reads
+  `Regressed` or `Improved` from an `"unknown"`. `@EvalSuite({ runs })` is a whole number from 1 (`[eval.runs-invalid]`).
 - It prints one row per case — `pass@3 pass^3 runs first failure` (`✓✗✓`, `run 2: trajectory: …`)
   — and the totals (`pass@3 3/3 · pass^3 2/3 · unstable 1 · judge calls 8 (1 skipped by the
 cascade) · spent $0.3120`). `--report <run.json>` writes the run artifact — `kind:
@@ -1774,44 +1875,51 @@ cascade) · spent $0.3120`). `--report <run.json>` writes the run artifact — `
   `eval/labels/<suite>.jsonl` (`--labels-dir`), exactly what `npx agboss eval calibrate` reads; the
   page's calibration (κ per pair of raters, confusion, disagreements) is recomputed on every load.
   Label disagreements first: they are where a judge needs a better rubric or deterministic code.
-- Golden cases there (#397 PR 5): a run with an execution has "Save as golden case" — its kept
-  execution drafted exactly as `npx agboss generate eval-case <name> --from-execution <executionId>`
-  drafts it (the turn, the contexts, the thread's earlier turns as `history`, its calls as
-  `tools.required`) and written into the suite's file under the name you give. It needs the
-  application's history (`@Application({ retention: { executionRecords } })`, its stores opened; the
-  application from `package.json` or `--application`) — without it the page says so instead of a
-  button. The file is written whole and atomically, only if it is still the one the page was made from
-  (else 409: reload), never over a case of the same name (409). The execution is the run's own: the
-  kept record on the run's thread, of the run's `tenantId` — an id kept for several tenants of a run
-  from before artifacts carried the tenant (version 3 or older) is 409: run the suite again. Review the case, then
-  commit it.
+- Drafts there (#870): each run has "Save as draft" — what the run observed (its tool calls, the router's
+  route, its answer; no input: the artifact keeps none) written into the suite's
+  `<suite>.eval-drafts.json` beside its file, under the name you give. A draft gates nothing and is no case: you
+  write it into the suite's `cases` yourself (the machine path is `casesFrom`) and sign it with
+  `npx agboss eval approve --case <name>`. It reads no execution history. The file is written whole and
+  atomically, only if it is still the one the page was made from (else 409: reload), never over a draft of
+  the same name (409), never over a file that is no drafts file.
   `npx agboss eval show <run.json> [--html <report.html>]` reads a saved artifact back: the table,
   and the same page; it runs nothing.
 - `--profile <name>` runs the suite on the application's profiles (`src/config/<name>.config.*`; `a,b` layers them); the case's `history` turns
-  are kept `ExecutionRecordStatus.Written` — turns of their thread, never runs `npx agboss eval
-score` scores or `npx agboss golden add` saves.
+  are kept `ExecutionRecordStatus.Written` — turns of their thread, never a run that `npx agboss eval
+mine-traces` mines.
 
-### Against a baseline: `--baseline <run.json> [--fail-on-regression]` and `--save-baseline <baseline.json>`
+### Against a baseline: the suite's own, `--baseline <file>`, `--no-baseline`, `--save-baseline [<file>]`, `--all`, the limits
 
 ```
-npx agboss eval run --suite screening-eval-suite --runs 3 --baseline main.json --fail-on-regression
+npx agboss eval run --suite screening-eval-suite --runs 3 --mode stability --save-baseline   # on main
+npx agboss eval run --suite screening-eval-suite --runs 3 --mode stability                    # a branch: gated
+npx agboss eval run --all --concurrency 4 --max-spend 25 --max-tokens 5000000
 ```
 
-- `--save-baseline <baseline.json>` writes a compact, git-diff-friendly baseline snapshot (`kind: "agboss.eval-baseline"`, `schemaVersion: 1`, per-case `caseId`, `caseHash`, `runs`, `passed`, `passAtK`, `passHatK`, `flaky`, `avgSpendUsd`, `verdictSummary`) meant for `eval/baseline/main-baseline.json`, while full run artifacts (`--report`) stay in gitignored `.agboss/eval/`.
+- A suite's baseline is `eval-suites/baselines/<suite>[.<profile>].baseline.json` (`--baseline-dir <dir>` names another folder). When it exists, `eval run` compares with it and gates the run by default (a regression is exit 5); `--no-baseline` skips it. There is no `--fail-on-regression`.
+- `--save-baseline [<file.json>]` writes a compact, timestamp-free, git-diff-friendly baseline (`kind: "agboss.eval-baseline"`, `schemaVersion: 3`) to the file given, else the suite's own place: two sections, `core` and `full`, each with the surface hashes it was measured against, its cases (`caseId`, `caseHash`, `tier`, `cohorts`, `planned`, `executed`, `passed`, `passAtK`, `passHatK`, `flaky`, `metrics`) and its anchor; `--tier core --save-baseline` writes the `core` section and leaves `full` as it was (`pendingRescore` once the suite's policy or a judge moved). Full run artifacts (`--report`) stay in gitignored `.agboss/eval/`. Saving is refused for a run cut short (exit 8), a failing case (`eval.baseline-broken`, 5), surfaces the ledger holds against (`eval.baseline-unsigned`, 7), a baseline worse than the signed one past the `ratchetNoiseFloor` (`eval.baseline-loosened`, 7) and an expired waiver (`eval.waiver-expired`, 7). It refuses a run cut short by a limit (`eval.budget-exceeded`, exit 8) and a run with a case that did not pass every run (`eval.baseline-broken`, exit 5).
+- A case has a `tier` (`EvalTier.Core` default, `EvalTier.Full`; `--tier core|full`), `tags` and `isInvariant`; a suite may declare `slices` (`{ region: "input.region" }`), `sliceTolerance`, `pareto` (`maxCostDelta` with its `maxTokenDelta` twin, `maxLatencyDelta`, `maxRetryRate`) and `ratchetNoiseFloor`: against a baseline a cohort that fell past its tolerance (`eval.slice-regressed`) or a budget that is over (`eval.pareto-regressed`) is exit 5 too.
+- `--all` runs every suite on one build of the application (`--report <dir>` / `--html <dir>` then name folders; `--save-baseline` saves every suite or none), `--concurrency <n>` runs up to n cases at once on workers `worker-1` … (not with `--chaos`), `--max-spend <usd>` / `--max-tokens <n>` (tokens of the turns, the model judges and the variants alike) end the whole run when reached: the runs left are skipped, pass@k and pass^k `"unknown"`, exit 8 (`eval.budget-exceeded`), nothing saved.
+- **A change of what is right is signed under an intent change (#1449).** `expected`, `expectedStatus`, `expectedError`, `tools`, a turn's pauses, `retrieval`, `judges`, `variants`, tags and cohorts, a suite's `runs`, Pareto budgets, slices and thresholds, and retiring a case or a suite are signed only with `--intent <workflow>/<id>`: an intent change (`eval-suites/intent-changes/<workflow>/<id>.intent.yaml`: `id`, `workflow`, `statement`, `scope: { cohorts, nodes? }`, `evidence`, `supersedes?`; no `status`) that a person signed, that is not retired, whose scope covers the cohorts the case had when the base branch signed it, and that names no invariant. The kind of a change is read from the parts that moved, never from `--kind`: `agboss eval approve --kind structural` on an expectation is refused (`eval.intent-required`), and `agboss gate check` finds one signed that way (`[eval.intent-required]`, `[eval.intent-not-approved]`, `[eval.intent-scope]`, `[eval.intent-edited]`). An agent writes a draft (or `eval mine-traces --propose-intents` does) and a person signs it; nothing an agent can do makes its own regression an "intended change". An invariant case (`isInvariant: true`, a `security`/`invariant` tag) is never rewritten or retired (`[eval.intent-covers-invariant]`). A failed approved case carries `attribution` in `--report` (`RegressionDetected`, `against-rewritten-expectation`, `unsigned-rewrite`, `suspected-provider-drift`, `inconclusive`, `judge-unreliable`), and `intentDriftSuspected` when a draft intent change covers its cohort: a note, never a verdict.
+- A case that is meant to fail says `expectedError: StepError.PauseExpired` (or the code, `"step.pause-expired"`): it passes when its last turn ends in exactly that error, anything else is `execution.error-mismatch`; never with `expectedStatus`. `agboss eval approve --baseline <suite> --until <date> --reason <text> --key <path>` signs a time-boxed waiver of a baseline (the anchor's metrics are recorded).
+- `--replay-unchanged` (#863) takes a whole run of a case of a suite of one node and a model `@Judge`'s verdict from `.agboss/eval-cache/` when everything it rests on is unchanged — the node's source closure, prompt, model and the transport endpoint of every fallback hop, tools, `@Rag` data (`@Rag({ version })` or `fingerprint()`), the `@agboss/core` version, lockfile and `tsconfig`, the case, the run's index (`1..k` are `k` samples, never one reused) and, for a judge, everything it was shown. What cannot be pinned (a `@Rag` with neither, an incomplete closure, no lockfile) runs live and says why in `eval plan --json` / the run's `replay.decisions`; a replayed run says `isReplayed` and spends nothing. A person's own run reads it for `eval.replayCacheTtl` (24h default); `protected` only by policy; a pull request only from an attested cache; a release, a schedule and a holdout run never; `--no-replay-cache` turns it off. `agboss eval status` says where the evaluation stands (versions, suites and their baselines' freshness, what waits, the cache, the next command); `[eval.cache-tracked-in-git]` fails `gate check` while git tracks a file of `.agboss/eval-cache/`.
+- `--affected [<base-ref>]` runs only the suites a change can have touched (it implies `--all`): a suite is skipped only when its baseline (on disk, or as `<base-ref>` has it) holds — the same surfaces, the same `@agboss/core`, lockfile digest and project policy (a tsconfig change moves it: every suite runs), for a workflow suite the same application identity, and the analyzer saw all the code (a dynamic `import()` with a computed argument, or a component it does not reach, runs the suite); a protected, release or schedule gate ignores it. `npx agboss eval plan [--suite | --all | --affected [<base-ref>]] [--tier] [--mode] [--runs] [--json]` shows the same decision and the runs, variants, model judge calls and baseline-priced spend at $0 (`agboss.eval-plan`).
+- `npx agboss eval coverage [--suite <name> | --workflow <name> | --all] [--baseline-dir <dir> | --reports <glob>] [--no-blind-nodes] [--html <file>] [--json]` (#867) unions the workflow suites and the suites of one node over the workflow graph, at $0 and with no key, from the ledger and the suites' baselines (or the run artifacts `--reports` names). Per node: declared (approved / draft / stale / retired cases), live visits, asserted (checks that ran, attributed to the node: all of a node suite's, the tool expectations of a workflow suite's), replayed visits — apart, never added — spend, tokens, p50/p95 visit time, retry shares and cohort pass rates; `pass@k` of a case cut short is `"unknown"`. A node is `verified` only by an approved case that ran it live with a check on it; a draft, stale or retired case or a replayed visit never counts. `--no-blind-nodes` exits 7 `eval.blind-nodes` while a node of the selection is not verified; a router branch no approved case expects or no approved run took is `unresolved`. `--json` is `agboss.eval-coverage`; `--html` and `agboss eval ui` (`/coverage`) show it.
 - The baseline passed to `--baseline` is either a compact baseline snapshot (`--save-baseline`) or a full run artifact (`--report` of a run of `main`; its type `EvalRunReport`, public in
   `@agboss/core/eval` with `EVAL_RUN_KIND` and `EVAL_RUN_SCHEMA_VERSION`), read before anything runs: another
   `kind`, another `schemaVersion`, a missing field (`eval.run-invalid`), no file
-  (`eval.run-not-found`) or a run of another suite (`eval.run-invalid`) — exit 2. `--fail-on-regression` needs `--baseline`.
+  (`eval.run-not-found`) or a run of another suite (`eval.run-invalid`) — exit 2.
 - Each case is compared by name — `CaseComparison`: `Regressed` (pass^k on the baseline, not now),
-  `Improved` (no pass@k there, pass@k now), `Unchanged`, `FlakyOnBaseline` (pass@k without pass^k on
+  `Improved` (every planned run failed there — never an `"unknown"` pass@k — and pass@k now), `Unchanged`, `FlakyOnBaseline` (pass@k without pass^k on
   the baseline: quarantined), `New`, `Removed`, `Changed` (another `caseHash`: the case, its tools'
   expectations, its judges, the suite's checks or cascade changed — not compared).
 - It prints `case baseline candidate verdict` (`3/3 1/3 regressed`, `flaky-on-baseline
 (quarantined)`, `changed (not compared)`) and the counts (`1 regressed · 1 quarantined · 1
 unchanged`); the artifact and `--json` gain `baseline` (`EvalRunComparison`: the file, its
   `configHash`, `startedAt`, `runs`, each case's verdict with both sides' passes, `regressed`).
-- With `--fail-on-regression` a regression is exit 5 (`quality`, `eval.regressed`: `1 case regressed
-against main.json: refund-within-policy`); without it the run exits 0 and shows the table.
+- A regression is exit 5 (`quality`, `eval.regressed`: `1 case regressed
+against eval-suites/baselines/screening-eval-suite.baseline.json: refund-within-policy`).
+- **A regression is told from a suspected provider drift (#866).** When a case regressed, `baseline` carries `drift` (`EvalDriftAssessment`): `kind` is `DriftClassification.SuspectedProviderDrift` (`suspected-provider-drift`: what the run ran on is unchanged and the candidate's 95 % Wilson interval of `passed / executed` lies wholly under the baseline's, or two or more regressed suites of `--all` call the same `provider/model`), `Inconclusive` (too few executed runs — fewer than `driftMinSamples`, default and minimum 5, on either side — overlapping intervals, or a judge that is not reliable) or `RegressionDetected` (what it ran on changed); never a confirmed drift. It carries `sampleCount`, `confidenceLevel: 0.95`, `intervals`, `reason`, `correlatedProviders` and `unpinnedDependencies` (`model-alias`, `rag`, `live-tool`, `live-mcp`, `live-a2a`, `live-action`, `live-channel`: the other explanations still open). It changes no exit code (a regression stays 5). `FailureAttribution.SuspectedProviderDrift` / `FailureAttribution.Inconclusive` are the same finding on a failed approved case with its manifest unchanged. `@EvalSuite({ driftMinSamples })` raises the minimum (`[eval.drift-min-samples-invalid]`).
 
 ### Calibrating a judge: `npx agboss eval calibrate`
 
@@ -1866,16 +1974,27 @@ npx agboss eval run --suite screening-eval-suite --chaos 0.2 --chaos-seed 7 --ch
 npx agboss eval run --suite screening-eval-suite --runs 3 --metamorphic
 ```
 
-- Each `variants` entry of a case is its last turn reworded (typed by the start's input like a
-  turn). With `--metamorphic` every run of the case runs each variant too, on a thread of its own:
+- Each `variants` entry of a case is its last turn reworded or changed (typed by the start's input
+  like a turn) with the relation its run must have to the case's own: `variant(input, relation)`,
+  relation one of `sameRoute()`, `sameDecision()`, `mustClarify()`, `expectedRoute(Node)`,
+  `expectedFinish(Finish)`, `customRelation((base, variant) => true | "reason")` (#862) — a
+  paraphrase keeps the decision, a threshold-crossing counterfactual changes it on purpose; nothing is
+  assumed. With `--metamorphic` every run of the case runs each variant too, on a thread of its own:
   the case's `history` written, its earlier turns run, then the variant in place of the last turn.
 - The check `metamorphic` comes after the suite's checks and the case's judges, under the cascade
   (`StopAtFirstFailure`: skipped once one failed — no variant runs, nothing more is spent). It passes
-  when every variant called the same set of tool classes as the case's own last turn (the calls that
-  ran) and met the case's `tools.required` again (the same partials); else it fails with each reason
-  — `variant 1 calls lookup-tool, not lookup-tool, refund-tool; variant 1: refund-tool not called
-(required)`. `metrics: { variants: n }`; the variants' spend is the run's. A case without
-  `variants` gets no such check.
+  when every variant's run has its relation, else it fails with each reason (names, never values) —
+  `variant 1 ends at lookup-finish, not hand-over-finish (expected-finish)`. `metrics: { variants: n }`;
+  the variants' spend is the run's. A case without `variants` gets no such check. Each run keeps its
+  non-gating `observed` (status, finish, route, tools).
+- `@EvalSuite({ target: SomeAgent | SomeRouter, cases })` (#862) runs one node alone, no workflow, no
+  store: `given: { tools, mcp, rag, a2a, now }` answers its boundaries (`toolEvalMode` `Mock` default,
+  `Cassette` with `toolCassette`, `Sandbox` with `sandbox` services, `Live` — repeats only of
+  read-only tools), `expected: { route | output }`, `modelCassette` for its model, suite-level
+  `tenant` / `execution` defaults; no judges yet; `eval-suites/` at the project root is found too.
+  `agboss eval seed` (#870) writes `<suite>.eval-drafts.json` beside such a suite at $0: drafts of what
+  a VCR cassette observed (no expectation, no input) and DTO-bound structural inputs — never cases;
+  a route no run reaches is `unresolved`, with no draft.
 - The artifact (and `--json`) says `metamorphic: true`; the case's `caseHash` covers its variants
   only then, so a run with the flag is `Changed` against a baseline without it — never `Regressed`.
   The check is no judge: calibration and the judge counts leave it out.
@@ -1908,22 +2027,17 @@ npx agboss generate eval-case refund-from-prod --suite refunds-eval-suite --from
 ## Evals on real traffic
 
 ```
-npx agboss golden add --start screening-workflow-start --name hires --from-last 20   # save recent tasks
-npx agboss compare --start screening-workflow-start --profiles base,cheaper --golden hires
-npx agboss eval score --start screening-workflow-start --limit 50                   # score recent runs
-npx agboss replay --start screening-workflow-start --version <prompt version>        # re-run a version
+npx agboss eval mine-traces --tenant <id> --promote-drafts   # kept executions → draft cases, at $0
+npx agboss eval score-traces --suite <name> --tenant <id>   # kept executions scored by the suite's checks, no model re-run; a model judge only under --max-spend, through the Judge Gate
+npx agboss eval run --suite <name> --profile cheaper --report cheaper.run.json   # a profile's run, against the suite
 ```
 
-- A golden set is `golden/<workflow>/<name>.yaml`; a profile (`src/config/<name>.config.*`; `a+b` layers
-  profiles in one `--profiles` entry) overrides models and settings for a comparison; the agent's judges score each answer.
-- `compare` judges each task's pair of answers in both orders — the baseline's first, then the
-  other's: agreeing verdicts are a win or a loss, anything else a tie; a judge that picks the same
-  position both times is following the position, not the answer — counted as a tie and in `flips`
-  (`PairwiseResult.positionFlips`). From code: `compareProfiles(Application, { start, profiles,
-tasks })`, on the workflow that `start` opens, assembled as `createApp` assembles it.
+- `agboss golden`, `replay`, `compare` and `eval score` are gone (#863): real traffic becomes draft cases
+  (`eval mine-traces`, `eval ui`'s "save as golden case") that a person signs, and profiles are compared by
+  running the suite under each (`eval run --profile`; from code `compareEvalSuite`, `@agboss/core/eval`).
 - A model judge of the judged agent's own vendor grades that family's answers too kindly:
   `[judge.same-model-family]` (the slug's vendor prefix, `openai` of `openai/gpt-6`), a warning —
-  an error under `npx agboss check --strict`; for a suite's judge, against every agent of the
+  an error under `language: { warnings: error }`; for a suite's judge, against every agent of the
   workflow its start opens. Give the judge another vendor's model, or decide it by code (`DecidedBy.Code`).
 - Real-model runs cost money and are never part of `npm test`.
 

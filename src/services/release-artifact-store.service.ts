@@ -14,7 +14,11 @@ export interface PromotedModuleEntry {
   readonly moduleManifestPath: string;
 }
 
-@Injectable({ deps: [appEnv] })
+@Injectable({
+  effect: "writes-idempotent",
+  reason: "files are written from an effect's receipt: the same bytes at the same path for a replay",
+  deps: [appEnv],
+})
 export class ReleaseArtifactStoreService {
   constructor(private readonly environment: InferEnv<typeof appEnv>) {}
 

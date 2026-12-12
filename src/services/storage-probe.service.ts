@@ -1,7 +1,7 @@
 import { Injectable } from "@agboss/core";
 import { LedgerDatabaseRepository } from "../repositories/ledger-database.repository.js";
 
-@Injectable({ deps: [LedgerDatabaseRepository] })
+@Injectable({ effect: "reads", deps: [LedgerDatabaseRepository] })
 export class StorageProbeService {
   constructor(private readonly ledgerDatabase: LedgerDatabaseRepository) {}
 

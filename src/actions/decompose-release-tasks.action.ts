@@ -12,6 +12,7 @@ import { ReleaseRequestDto } from "../dto/release-request.dto.js";
   name: "decompose-release-tasks-action",
   description:
     "Decomposes a software release request into independent module tasks for concurrent distributed execution.",
+  effect: "read-only",
   input: {
     releaseRequest: ReleaseRequestDto,
   },

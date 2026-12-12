@@ -14,6 +14,7 @@ import { ReleaseCandidateService } from "../services/release-candidate.service.j
   name: "promote-release-artifacts-action",
   description:
     "Promotes all verified staged module artifacts into the final release manifest directory and marks the release candidate PROMOTED in the SQLite ledger.",
+  effect: "idempotent",
   input: {
     releaseRequest: ReleaseRequestDto,
     lockedCandidate: LockedReleaseCandidateDto,

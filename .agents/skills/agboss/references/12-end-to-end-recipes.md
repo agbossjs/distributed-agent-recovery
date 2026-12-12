@@ -155,10 +155,13 @@ import { OfferLetterDto } from "../dto/offer-letter.dto.js";
 import { OfferMailedDto } from "../dto/offer-mailed.dto.js";
 import { OfferRequestDto } from "../dto/offer-request.dto.js";
 import { OfferMailerService } from "../services/offer-mailer.service.js";
+import { seconds } from "@agboss/core/units";
 
 @Action({
+  timeout: seconds(30),
   name: "mail-offer-action",
   description: "Mails the approved letter",
+  effect: "at-least-once", reason: "a repeated offer mail is a duplicate the candidate can ignore",
   input: { request: OfferRequestDto, letter: OfferLetterDto },
   output: OfferMailedDto,
   deps: [OfferMailerService, ExecutionContext],
@@ -255,8 +258,10 @@ import { OfferForSignOffWorkflowFinish } from "./offer-for-sign-off.workflow-fin
 import { OfferLetterWorkflowStart } from "./offer-letter.workflow-start.js";
 import { OfferMailedWorkflowFinish } from "./offer-mailed.workflow-finish.js";
 import { OfferStuckWorkflowFinish } from "./offer-stuck.workflow-finish.js";
+import { seconds } from "@agboss/core/units";
 
 @Workflow({
+  defaults: { actions: { timeout: seconds(30) } },
   name: "offer-letter-workflow",
   version: "1.0.0",
   historyTtl: Ttl.Forever,
@@ -335,6 +340,7 @@ import { minutes } from "@agboss/core/units";
   description: "OpenRouter — every chat model of the application",
   driver: OpenRouterDriver({ apiKey: secret("OPENROUTER_API_KEY") }),
   timeout: minutes(2),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromResponse(),
 })
 export class OpenRouterModelProvider {}
@@ -542,8 +548,9 @@ import { Action } from "@agboss/core";
 import type { ActionHandler, InputOf, OutputOf } from "@agboss/core";
 import { SupplierUncheckedDto } from "../dto/supplier-unchecked.dto.js";
 import { SupplierDto } from "../dto/supplier.dto.js";
+import { seconds } from "@agboss/core/units";
 
-@Action({ name: "mark-supplier-unchecked-action", description: "Records a failed check", input: { supplier: SupplierDto }, output: SupplierUncheckedDto })
+@Action({ name: "mark-supplier-unchecked-action", description: "Records a failed check", effect: "read-only", input: { supplier: SupplierDto }, output: SupplierUncheckedDto, timeout: seconds(30) })
 export class MarkSupplierUncheckedAction implements ActionHandler<MarkSupplierUncheckedAction> {
   execute(input: InputOf<MarkSupplierUncheckedAction>): Promise<OutputOf<MarkSupplierUncheckedAction>> {
     return Promise.resolve({ name: input.supplier.name });
@@ -578,8 +585,10 @@ import { SupplierDto } from "../../dto/supplier.dto.js";
 import { SupplierCheckWorkflowStart } from "./supplier-check.workflow-start.js";
 import { SupplierScoredWorkflowFinish } from "./supplier-scored.workflow-finish.js";
 import { SupplierUncheckedWorkflowFinish } from "./supplier-unchecked.workflow-finish.js";
+import { seconds } from "@agboss/core/units";
 
 @Workflow({
+  defaults: { actions: { timeout: seconds(30) } },
   name: "supplier-check-workflow",
   version: "1.0.0",
   historyTtl: Ttl.Forever,
@@ -763,6 +772,7 @@ import { PurchasePlacedDto } from "../dto/purchase-placed.dto.js";
 @Tool({
   name: "place-purchase-tool",
   description: "Places the purchase order — the buyer approves it first",
+  effect: "at-least-once", reason: "the call's idempotency key is the purchase reference, so a repeat is one purchase",
   input: PurchaseOrderDto,
   output: PurchasePlacedDto,
   approval: PurchaseToolApproval, // the target, never the channel
@@ -828,7 +838,7 @@ import {
   Ttl,
 } from "@agboss/core";
 import { WorkflowStartTextDto } from "@agboss/core/dto";
-import { minutes } from "@agboss/core/units";
+import { minutes, seconds } from "@agboss/core/units";
 import { PriceReviewAgent } from "../../agents/price-review/price-review.agent.js";
 import { PurchaseAgent } from "../../agents/purchase/purchase.agent.js";
 import { RiskReviewAgent } from "../../agents/risk-review/risk-review.agent.js";
@@ -848,6 +858,7 @@ import { PurchaseUnreviewedWorkflowFinish } from "./purchase-unreviewed.workflow
 import { SourcingWorkflowStart } from "./sourcing.workflow-start.js";
 
 @Workflow({
+  defaults: { actions: { timeout: seconds(30) } },
   name: "sourcing-workflow",
   version: "1.0.0",
   historyTtl: Ttl.Forever,
@@ -937,6 +948,7 @@ import { minutes } from "@agboss/core/units";
   description: "OpenRouter — every chat model of the application",
   driver: OpenRouterDriver({ apiKey: secret("OPENROUTER_API_KEY") }),
   timeout: minutes(2),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromResponse(),
 })
 export class OpenRouterModelProvider {}
@@ -1079,6 +1091,7 @@ import { KbServer } from "./kb.server.js";
 @Tool({
   name: "search-kb-tool",
   description: "Searches the help center's articles",
+  effect: "at-least-once", reason: "it only reads; the MCP server is outside the run until it declares what it does",
   input: KbSearchDto,
   output: KbArticleDto,
   timeout: seconds(10),
@@ -1152,6 +1165,7 @@ import { BillingQuestionDto } from "../dto/billing-question.dto.js";
 @Tool({
   name: "ask-billing-tool",
   description: "Asks the billing desk about invoices and payments",
+  effect: "idempotent",
   input: BillingQuestionDto,
   output: BillingAnswerDto,
   timeout: seconds(60),
@@ -1212,8 +1226,10 @@ import { HelpdeskAgent } from "../../agents/helpdesk/helpdesk.agent.js";
 import { KbServer } from "../../mcp/kb.server.js";
 import { HelpdeskWorkflowFinish } from "./helpdesk.workflow-finish.js";
 import { HelpdeskWorkflowStart } from "./helpdesk.workflow-start.js";
+import { seconds } from "@agboss/core/units";
 
 @Workflow({
+  defaults: { actions: { timeout: seconds(30) } },
   name: "helpdesk-workflow",
   version: "1.0.0",
   historyTtl: Ttl.Forever,
@@ -1313,6 +1329,7 @@ import { minutes } from "@agboss/core/units";
   description: "OpenRouter — every chat model of the application",
   driver: OpenRouterDriver({ apiKey: secret("OPENROUTER_API_KEY") }),
   timeout: minutes(2),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromResponse(),
 })
 export class OpenRouterModelProvider {}
@@ -1480,6 +1497,7 @@ import { minutes, seconds, usd } from "@agboss/core/units";
   }),
   models: { default: "inhouse/kimi" },
   timeout: minutes(1),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromPrices({ "inhouse/kimi": { inputPerMillion: usd(0.4), outputPerMillion: usd(1.6) } }),
   reasoning: Reasoning.off(),
   promptCaching: PromptCaching.off(),
@@ -1511,8 +1529,9 @@ import { LoansBackupModelProvider } from "./loans-backup.model-provider.js";
   description: "OpenRouter: the chat models",
   driver: OpenRouterDriver({ apiKey: secret("OPENROUTER_API_KEY") }),
   timeout: minutes(2),
+  maxStreamDuration: minutes(5),
   cost: ModelCost.fromResponse(),
-  reasoning: Reasoning.modelDecides(),
+  reasoning: Reasoning.off(),
   promptCaching: PromptCaching.off(),
   retryPolicy: RetryPolicy.exponential({
     maxAttempts: 3,
@@ -1716,6 +1735,7 @@ import { CreditBureauService } from "../services/credit-bureau.service.js";
 @Tool({
   name: "credit-score-tool",
   description: "The applicant's credit score from the bureau",
+  effect: "read-only",
   input: CreditScoreQuery,
   output: CreditScore,
   timeout: seconds(5),
@@ -1761,8 +1781,9 @@ import { Action, ExecutionContext } from "@agboss/core";
 import type { ActionHandler, InputOf } from "@agboss/core";
 import { FundsReservationDto } from "../dto/funds-reservation.dto.js";
 import { FundsLedgerService } from "../services/funds-ledger.service.js";
+import { seconds } from "@agboss/core/units";
 
-@Action({ name: "release-funds-action", description: "Releases reserved funds", input: { reservation: FundsReservationDto }, deps: [FundsLedgerService, ExecutionContext] })
+@Action({ name: "release-funds-action", description: "Releases reserved funds", effect: "idempotent", input: { reservation: FundsReservationDto }, deps: [FundsLedgerService, ExecutionContext], timeout: seconds(30) })
 export class ReleaseFundsAction implements ActionHandler<ReleaseFundsAction> {
   constructor(
     private readonly fundsLedgerService: FundsLedgerService,
@@ -1782,10 +1803,13 @@ import { FundsReservationDto } from "../dto/funds-reservation.dto.js";
 import { LoanApplicationDto } from "../dto/loan-application.dto.js";
 import { FundsLedgerService } from "../services/funds-ledger.service.js";
 import { ReleaseFundsAction } from "./release-funds.action.js";
+import { seconds } from "@agboss/core/units";
 
 @Action({
+  timeout: seconds(30),
   name: "reserve-funds-action",
   description: "Reserves the loan's funds",
+  effect: "at-least-once", reason: "the funds ledger reserves by the step's idempotency key, so a repeat is one reservation",
   input: { application: LoanApplicationDto },
   output: FundsReservationDto,
   compensateWith: ReleaseFundsAction, // undone if the offer cannot be sent; committed by the finish
@@ -1811,10 +1835,13 @@ import { FundsReservationDto } from "../dto/funds-reservation.dto.js";
 import { LoanDecisionDto } from "../dto/loan-decision.dto.js";
 import { LoanOfferSentDto } from "../dto/loan-offer-sent.dto.js";
 import { FundsLedgerService } from "../services/funds-ledger.service.js";
+import { seconds } from "@agboss/core/units";
 
 @Action({
+  timeout: seconds(30),
   name: "send-loan-offer-action",
   description: "Sends the offer to the applicant",
+  effect: "at-least-once", reason: "a repeated offer mail is a duplicate the applicant can ignore",
   input: { reservation: FundsReservationDto, decision: LoanDecisionDto },
   output: LoanOfferSentDto,
   deps: [FundsLedgerService, ExecutionContext],
@@ -1882,8 +1909,10 @@ import { FundsLedgerService } from "../../services/funds-ledger.service.js";
 import { LoanNotOfferedWorkflowFinish } from "./loan-not-offered.workflow-finish.js";
 import { LoanOfferedWorkflowFinish } from "./loan-offered.workflow-finish.js";
 import { LoanWorkflowStart } from "./loan.workflow-start.js";
+import { seconds } from "@agboss/core/units";
 
 @Workflow({
+  defaults: { actions: { timeout: seconds(30) } },
   name: "loan-workflow",
   version: "1.0.0",
   historyTtl: Ttl.Forever,

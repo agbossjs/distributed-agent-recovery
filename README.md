@@ -4,7 +4,7 @@
 > *It lost its lease. Another worker took over. Then the zombie came back.*  
 > **The worker didn't survive. The workflow did.**
 
-An open-source distributed AI workflow recovery showcase built with [`@agboss/core@0.1.1`](https://github.com/agbossjs/agboss) and [`@agboss/cli@0.1.1`](https://agboss.dev) for the **DEV Community Hacktoberfest Open-Source AI Challenge: Ghost in the Machine**.
+An open-source distributed AI workflow recovery showcase built with [`@agboss/core`](https://github.com/agbossjs/agboss) and [`@agboss/cli`](https://agboss.dev) for the **DEV Community Hacktoberfest Open-Source AI Challenge: Ghost in the Machine**.
 
 - **Official Documentation Walkthrough**: [agboss.dev/examples/distributed-agent-recovery/](https://agboss.dev/examples/distributed-agent-recovery/)
 - **Contest Article Draft**: [`ARTICLE.md`](ARTICLE.md)
@@ -182,10 +182,10 @@ Every push and pull request runs three independent verification jobs:
 | 4 | `INV-4-SAGA-COMPENSATIONS-RECORDED-AND-APPLIED` | `CompensateReleaseCandidateAction` marked Attempt 1's candidate lock and all 3 module artifacts `COMPENSATED` with its step idempotency key. |
 | 5 | `INV-5-NO-DUPLICATE-EXTERNAL-COMMITS` | Every committed row has a unique step idempotency key and at most one active artifact exists per `(release_id, attempt_number, logical_task_id)`. |
 | 6 | `INV-6-MULTI-INSTANCE-PARTICIPATION` | At least 2 distinct AGBoss worker `instanceId`s executed child workflows across the fixed worker pool. |
-| 7 | `INV-7-ZOMBIE-WORKER-FENCED` | Verifies Layer 1 (`ZOMBIE_WRITE_REJECTED`) and Layer 2 (`RUNTIME_LEASE_FENCED` when zombie resumes, or hard process death) **plus independent verification of AGBoss's `execution_leases` (`lease_epoch >= 2`, `holder_instance_id !== stalledInstanceId`, `released = 1`) and `checkpoints` (strictly linear unbranched `parent_checkpoint_id` chain proving zero split-brain zombie checkpoint writes)**. |
-| 8 | `INV-8-ORIGINAL-LOGICAL-TASK-COMPLETED-AFTER-TAKEOVER` | `rel-2026.10.0:payment-engine` preserved the **exact same `childExecutionId` and `idempotencyKey`**, with Step 1 prepared by Worker A (`leaseEpoch = 1`), Step 2 completed by Worker B (`leaseEpoch = 2`), AGBoss `execution_leases.holder_instance_id` matching the committer, and `0` orphaned rows in `child_execution_queue`. |
+| 7 | `INV-7-ZOMBIE-WORKER-FENCED` | Judged by fencing tokens, not by which process wrote: the stalled worker's execution was taken over by another instance at a newer fencing token (`LEASE_TAKEOVER` token greater than the stalled token), the zombie was fenced (refused at its protected write, or handed over by the lease's own fence; a hard-crashed worker never writes at all), and no stage write was committed under the stalled token (`staleWriteCommitted: false`). |
+| 8 | `INV-8-ORIGINAL-LOGICAL-TASK-COMPLETED-AFTER-TAKEOVER` | The original child execution (same `executionId` as the stalled one, prepared by the stalled instance) was resumed from its checkpoint under a newer fencing token and committed exactly once: exactly one distinct committed stage write, under a token newer than the stalled one and not older than the takeover token, whose writer is the instance that committed the promoted artifact, with one staged record. |
 
-> **Internal-Schema Diagnostic Note**: [`ClusterSnapshotRepository`](src/repositories/cluster-snapshot.repository.ts) reads AGBoss's internal SQLite tables (`execution_leases`, `checkpoints`, `child_execution_queue`) directly so `INV-7` and `INV-8` can independently audit lease epochs and checkpoint ancestry. This direct table access is a **verification-only diagnostic dependency** coupled to the internal SQLite schema of `@agboss/core@0.1.1`, **not a recommended application integration API**.
+> **Ledger Evidence Note**: [`LedgerSnapshotRepository`](src/repositories/ledger-snapshot.repository.ts) reads only the application's own release ledger. `INV-7` and `INV-8` judge the lease events (`LEASE_TAKEOVER`, fenced write, hand-over) that [`LeaseEvidenceObserver`](src/observers/lease-evidence.observer.ts) mirrors into `ledger_events` and the fencing token of each stage write; AGBoss's internal tables are not read.
 
 ---
 
