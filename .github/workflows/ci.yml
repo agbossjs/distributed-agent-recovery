@@ -148,7 +148,7 @@ jobs:
         run: |
           kubectl apply -f deploy/kubernetes/local-cluster.yaml
           kubectl rollout status deployment/agboss-worker -n agboss-recovery-showcase --timeout=90s
-          kubectl wait --for=condition=complete job/agboss-release-coordinator -n agboss-recovery-showcase --timeout=120s
+          kubectl wait --for=condition=complete job/agboss-release-coordinator -n agboss-recovery-showcase --timeout=180s
           kubectl logs job/agboss-release-coordinator -n agboss-recovery-showcase > /tmp/k8s-coordinator.log
           node -e '
             const fs = require("node:fs");

@@ -39,7 +39,7 @@ spec:
             - name: AGBOSS_BLOCK_WORKER_ON_STALL
               value: "true"
             - name: AGBOSS_BLOCK_SECONDS
-              value: "60"
+              value: "90"
             - name: OPENROUTER_API_KEY
               value: offline-test-openrouter-api-key
           readinessProbe:
@@ -85,7 +85,7 @@ spec:
             - name: AGBOSS_BLOCK_WORKER_ON_STALL
               value: "true"
             - name: AGBOSS_BLOCK_SECONDS
-              value: "60"
+              value: "90"
             - name: OPENROUTER_API_KEY
               value: offline-test-openrouter-api-key
           volumeMounts:
